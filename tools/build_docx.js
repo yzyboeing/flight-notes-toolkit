@@ -608,7 +608,7 @@ function htmlTable(html) {
     return role; };
   const paras = (arr, kn) => arr.flatMap(r => { const segsR = balanceBr(rowText(r)).split(/<br\s*\/?>/).filter(x => x.trim()); const roleR = pcRoles(segsR);
     return segsR.map((sg, k, a) => new ParagraphX({
-    children: runs(((roleR[k] === 'c' || DASH0.test(pcPlain(sg))) ? '– ' : '') + sg.trim().replace(/^[-–—]\s+/, ''), { size: 19, ...(roleR[k] === 'p' ? { bold: true, ...(!LEAD_OLD && !BW ? { color: LEAD_C } : {}) } : {}) }),   // SD-180：引导语深蓝；源文件「- 」分项去掉原连字符（2026-10-14 校对：曾印成「– -」）
+    children: runs(((roleR[k] === 'c' || DASH0.test(pcPlain(sg))) ? '– ' : (roleR[k] === 'p' && !LEAD_OLD && !process.env.DOC_LEAD_LONE_NODOT) ? '• ' : '') + sg.trim().replace(/^[-–—]\s+/, ''), { size: 19, ...(roleR[k] === 'p' ? { bold: true, ...(!LEAD_OLD && !BW ? { color: LEAD_C } : {}) } : {}) }),   // SD-180：引导语深蓝；源文件「- 」分项去掉原连字符（2026-10-14 校对：曾印成「– -」）
     spacing: { before: k ? 20 : 100, after: k === a.length - 1 ? 100 : 20, line: 290 },
     /* 警示 / 前提 / 注 行移出表格后保留左侧竖条与淡底色 */
     indent: /warn|premise|note/.test(r.cls) ? ((roleR[k] === 'c' || DASH0.test(pcPlain(sg))) ? { left: 300, right: 80, hanging: 180 } : roleR[k] === 'n' ? { left: 300, right: 80 } : { left: 120, right: 80 }) : undefined,
@@ -618,7 +618,7 @@ function htmlTable(html) {
   })); });
   /* SD-71：表末通栏注解行（移出表格成段落）与表格末行同页 */
   if (CELL_DUMP_F) { const segOf = (r) => { const sg = balanceBr(rowText(r)).split(/<br\s*\/?>/).filter(x => x.trim()), ro = pcRoles(sg);
-      return { kind: /warn/.test(r.cls) ? 'warn' : r.cls.includes('premise') ? 'premise' : 'note', items: sg.map((x, k) => ({ role: ro[k] === 'p' ? 'parent' : ro[k] === 'c' ? 'sub' : ro[k] === 'n' ? 'num' : 'plain', level: (ro[k] === 'c' || ro[k] === 'n') ? 1 : 0, bullet: (ro[k] === 'c' || DASH0.test(pcPlain(x))) ? '–' : '', html: x.trim().replace(/^[-–—]\s+/, '') })) }; };
+      return { kind: /warn/.test(r.cls) ? 'warn' : r.cls.includes('premise') ? 'premise' : 'note', items: sg.map((x, k) => ({ role: ro[k] === 'p' ? 'parent' : ro[k] === 'c' ? 'sub' : ro[k] === 'n' ? 'num' : 'plain', level: (ro[k] === 'c' || ro[k] === 'n') ? 1 : 0, bullet: (ro[k] === 'c' || DASH0.test(pcPlain(x))) ? '–' : (ro[k] === 'p' && !LEAD_OLD && !process.env.DOC_LEAD_LONE_NODOT) ? '•' : '', html: x.trim().replace(/^[-–—]\s+/, '') })) }; };
     TBL_META = { before: pre.map(segOf), after: post.map(segOf), splitAt: mids.map(k => k - firstData), mid: mids.map(k => segOf(parsed[k])) }; }
   if (!mids.length) { const kl = KEEP_LAST; if (post.length) KEEP_LAST = true; const core = coreSplit(kept); KEEP_LAST = kl; return [...paras(pre), ...core, ...paras(post)]; }
   const rowsHtml = []; html.replace(trRe, (all) => { rowsHtml.push(all); return all; });
@@ -2051,7 +2051,7 @@ function htmlTableCore(html) {
         const par = /[：:]\s*(<\/[^>]+>\s*)*$/.test(body) && pj + 1 < rawParas.length && !NUM_RE.test(body)
           && (nm.startsWith('\uE002') || nm === '\uE005' || c.cmpShared || NUM_RE.test(String(rawParas[pj + 1]).replace(/^[\uE001-\uE006]+/, '')));   // 与下面 parentSeg 判定一致；带编号的引导语不算
         return n0 + ((m0 === '\uE001' || par) ? 1 : 0); }, 0);
-      const leadDot = !LEAD_OLD && !hierarchy && !SERIAL_T && process.env.DOC_LEAD_DOT !== '0' && topCnt >= 2;
+      const leadDot = !LEAD_OLD && !hierarchy && process.env.DOC_LEAD_DOT !== '0' && (!process.env.DOC_LEAD_LONE_NODOT || (!SERIAL_T && topCnt >= 2));   // SD-278（2026-11-30 用户，App 51 批注 1.2.3 / 1.2.4）：全书父项一律「•」、子项「–」——单个引导语、序号表里的引导语也加点（取代 SD-180「引导语不加点」与 SD-140 序号表父项不加点）；DOC_LEAD_LONE_NODOT=1 退回
       /* SD-255：两型列加点格。格里已有分项标记（•/–/悬挂）的按标记排，只给无标记的首段补「•」；整格无标记的（粗体「小标题：」各段、未经分项的格），
          每段并列项都加「•」，「但 / 或 / 而…」延续句、「注：」、括注续行不加；①② / 1. / 第 N 步： 编号列表格（≥ 2 段编号）编号本身就是标记，靠左不另加点 */
       const modelDots = new Set();
@@ -2077,7 +2077,7 @@ function htmlTableCore(html) {
         const numUnderLead = !LEAD_OLD && leadSeen && !leadNum && !leadSeg && (mk === '\uE005' || (mk !== '\uE001' && isNumSeg));   // 引导语后的 ①② 步骤与「–」分项同级缩进
         if (leadSeg) { leadSeen = true; leadNum = isNumSeg; }
         else if (!isNumSeg && !mk.startsWith('\uE002') && mk !== '\uE005') leadSeen = false;
-        const prefix = (SERIAL_T && ci > 0) ? ((mk.startsWith('\uE002') || (hierarchy && !parentFlags[pi] && hasParent)) ? '– ' : '') :   // SD-140：序号表其余列不加「•」，子项「–」保留
+        const prefix = (SERIAL_T && ci > 0) ? ((leadSeg && leadDot && !isNumSeg) ? '• ' : (mk.startsWith('\uE002') || (hierarchy && !parentFlags[pi] && hasParent)) ? '– ' : '') :   // SD-140：序号表其余列不加「•」，子项「–」保留
           leadSeg ? ((leadDot && !isNumSeg) ? '• ' : '') :
           hierarchy ? (parentFlags[pi] ? '• ' : (hasParent ? '– ' : '')) :   /* 父项统一「•」（Muse M5-149 / 258，2026-10-01） */ mk === '\uE001' ? '• ' : mk.startsWith('\uE002') ? '– ' : '';
         const prefix2 = c.modelRowStyle === 'center' ? '' : modelDots.has(pi) ? '• ' : (prefix === '– ' && /^\s*(<[^>]+>\s*)*([\u2460-\u2473]|\d+[.、)）])/.test(seg)) ? '' : prefix;   // ① 子项已编号不加短线
