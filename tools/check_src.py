@@ -832,7 +832,7 @@ def main():
                 if miss: s21.append('%s.%s（新骨架）缺%s' % (sec, parts[k], '、'.join(miss)))
             elif re.search(r'(?m)^现象(与处置)?：\s*$', body):
                 summ = '现象与处置：' in body
-                miss = [n for n, ok in (('处置思路', summ or re.search(r'(?m)^处置思路：\s*$', body)), ('注意事项', '注：注意事项——' in body), ('相关故障', '注：相关故障——' in body)) if not ok]
+                miss = [n for n, ok in (('处置思路', summ or re.search(r'(?m)^处置思路：\s*$', body)), ('要点', '注：要点——' in body), ('相关故障', '注：相关故障——' in body)) if not ok]
                 if miss: s21.append('%s.%s 缺%s' % (sec, parts[k], '、'.join(miss)))
             else:
                 s21_method += 1
