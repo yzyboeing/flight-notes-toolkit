@@ -20,7 +20,7 @@ def arg(flag, default=None):
 REPO = os.path.abspath(os.path.expanduser(arg('--repo', '~/flight-repos/gh-private')))
 STEM = 'B737机型理论速查笔记'
 PDF = arg('--pdf') or os.path.join(REPO, 'build', STEM + '.pdf')
-WS = os.path.expanduser('~/Desktop/飞行理论笔记整理')
+WS = os.path.expanduser(os.environ.get('STUDY_WS') or '~/Projects/737机型笔记/工作资料/飞行理论笔记整理')   # 12-05：迁移后原 ~/Desktop 路径已不存在
 FOOT = re.compile(r'第\s*\d+\s*页\s*$')
 
 

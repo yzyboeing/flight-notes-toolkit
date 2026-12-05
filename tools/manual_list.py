@@ -13,7 +13,7 @@ def arg(k, d=None, many=False):
     return v if many else (v[0] if v else d)
 
 M = os.path.expanduser(arg('--manuals', '~/flight-repos/manuals'))
-K = os.path.expanduser(arg('--kb', '~/Desktop/B737飞行理论知识库'))
+K = os.path.expanduser(arg('--kb', os.environ.get('STUDY_KB') or '~/Projects/737机型笔记/工作资料/B737飞行理论知识库'))
 OUTS = [os.path.expanduser(x) for x in arg('--out', many=True)]
 if not OUTS: sys.exit('用法：manual_list.py --out <清单.md>')
 TODAY = datetime.date.today()
