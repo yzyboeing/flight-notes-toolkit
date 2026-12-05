@@ -7,7 +7,9 @@ from pathlib import Path
 
 def load(path):
     if path.is_dir():
-        path, = path.glob('cells_*.jsonl')
+        found = sorted(path.glob('cells_*.jsonl'))
+        if len(found) != 1: raise SystemExit('K-S37：%s 里应有且只有一个 cells_*.jsonl，实有 %d 个' % (path, len(found)))   # 12-05：原先直接解包报 ValueError
+        path = found[0]
     return [t for line in path.read_text().splitlines() if 'cells' in (t:=json.loads(line))]
 
 def model(label):

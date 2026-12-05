@@ -21,10 +21,9 @@ TOOLS = PUB / 'tools'
 ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
 NOTES = Path(ARGS[0]).resolve() if ARGS else PUB.parent / 'gh-private'
 NO_COPIES, COPIES_ONLY = '--no-copies' in sys.argv, '--copies-only' in sys.argv
-HB = Path.home() / 'Desktop/飞行理论笔记整理/Muse交接包'
 
 CURRENT = ['SKILL.md', 'AGENTS.md', 'prompt/AGENT.md', 'prompt/checks.md']
-PRIVATE = ['START_HERE.md', 'AGENTS.md', '规则/示例.md', '规则/现行规则.md']
+PRIVATE = ['START_HERE.md', 'AGENTS.md', '规则/现行规则.md']   # 12-05：规则/示例.md 已删，去掉占位
 RULES_FILE, DECISIONS = '规则/现行规则.md', '规则/决策记录.md'
 RULES_LIMIT = 30720
 
@@ -152,7 +151,7 @@ EXTERNAL['L9'] = PUB.parent / 'gh-private' / 'figures_src' / 'qrh' / 'build_figs
 EXTERNAL['L10'] = PUB.parent / 'gh-private' / 'figures_src' / 'check_overflow.py'   # 11-12：自绘图文字溢出（Chrome 实测）
 for code in sorted(registered) if not COPIES_ONLY else ():
     if code in EXTERNAL:
-        if not EXTERNAL[code].is_file() and code == 'AC1':
+        if not EXTERNAL[code].is_file() and (code == 'AC1' or not code.startswith('AC')):   # 12-05：L9 / L10 也报（AC2～AC10 与 AC1 同文件，只报一次）
             print('RULES 提示 外部检查 %s 不在本机（K-AC1～AC10 由学习系统侧执行）' % EXTERNAL[code])
         continue
     if code in ELSEWHERE:

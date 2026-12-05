@@ -56,8 +56,12 @@ def checks():
     out = sh('python3', os.path.join(PUB, 'tools', 'check_src.py'), '--src', 'notes_src', cwd=G)
     errs = len(re.findall(r'(?m)^\s*错误\s', out))
     warns = len(re.findall(r'(?m)^\s*警告\s', out))
-    hints = re.findall(r'(?m)^\s*提示\s+K-(S\d+)[^\n]*?(\d+) 处', out)
-    return errs, warns, '、'.join('K-%s %s' % h for h in hints if h[1] != '0') or '无'
+    hints = {}
+    for code, rest in re.findall(r'(?m)^\s*提示\s+K-(S\d+)([^\n]*)', out):
+        m = re.search(r'(\d+) 处', rest)
+        if m: hints[code] = hints.get(code, 0) + int(m.group(1))
+        elif re.search(r'\.md:\d+', rest): hints[code] = hints.get(code, 0) + 1     # 12-05：K-S20 等逐处一行、不带「N 处」的提示按行计（原正则静默漏掉）
+    return errs, warns, '、'.join('K-%s %s' % (k, v) for k, v in hints.items() if v) or '无'
 
 
 def app_status():

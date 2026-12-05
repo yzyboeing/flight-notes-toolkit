@@ -936,7 +936,7 @@ def main():
     # 规则号 S32。K-S32（11-12 用户截图 5.1.2「一列里有的有句号有的没有」）：表格句末标点规则 A（W01，含序号表同列统一）在源头每次都查——原先只在 Word 全量构建的 K-T24 里查，App 门禁漏掉，漂了 383 格
     try:
         import tempfile, json as _json
-        _tmp = tempfile.mktemp(suffix='.json')
+        _fd, _tmp = tempfile.mkstemp(suffix='.json'); os.close(_fd)      # 12-05：mktemp 已弃用（有竞态），改 mkstemp
         subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'punct_rule.py'), '--repo', os.path.dirname(os.path.abspath(SRC)), '--report', _tmp], capture_output=True, timeout=300)
         _pr = _json.load(open(_tmp, encoding='utf-8')); os.remove(_tmp)
         for _x in _pr['改'][:20]: errors.append('K-S32 句末标点（规则 A，跑 punct_rule.py --apply）：%s「%s」%s → %s' % (_x[0], _x[2], _x[4], _x[5]))
