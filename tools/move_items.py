@@ -228,6 +228,17 @@ for f in others:
 for f in jsons:
     t = io.open(f, encoding='utf-8').read(); t2 = conv(t, json_style=True)
     if t2 != t: writes[f] = t2
+# 12-05 教训：merge 把「x.y 6」键改成已存在的「x.y 4」时，JSON 会出现重复键，json.load 只留后一份、前一份静默丢失——查出来报给人手工合并
+def _dupkeys(txt):
+    dup = []
+    def hook(pairs):
+        c = collections.Counter(k for k, _ in pairs)
+        dup.extend(k for k, n in c.items() if n > 1)
+        return dict(pairs)
+    try: json.loads(txt, object_pairs_hook=hook)
+    except ValueError: pass
+    return dup
+DUPKEYS = {os.path.basename(f): d for f, t in writes.items() if f.endswith('.json') for d in [_dupkeys(t)] if d}
 if STUDY:
     for f in glob.glob(os.path.join(os.path.expanduser(STUDY), 'bank', '*.json')):
         t = io.open(f, encoding='utf-8').read(); t2 = conv(t, json_style=True)
@@ -251,6 +262,7 @@ print('图改号：', {'%s-%s' % k: '%s-%s' % v for k, v in FMAP.items()} or '�
 print('写入文件 %d 个；整节移走 %d 个' % (len(writes), len(moves)))
 for p in sorted(writes): print('  ·', os.path.relpath(p, REPO) if p.startswith(REPO) else p)
 if UNRES: print('未能映射的引用（保持原样，需人工看）：', dict(UNRES))
+if DUPKEYS: print('✗ 改号后 JSON 出现重复键（须手工合并，否则只留后一份）：', DUPKEYS)
 # 正文里仍出现被移走 / 改号节号的纯文字（不是链接、地址、图号）
 changed = {s for s in src_secs if SMAP[s] != [s]} | set(PLAN.get('rename', {})) | removed
 if changed:
