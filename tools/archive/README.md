@@ -13,3 +13,7 @@
 | docx2md.py / restructure.py | 早期从 Word 迁到 Markdown 源 | 一次性迁移，已完成 |
 | muse_import_check.py | 噜噜（Muse）变更单导入 | 改为噜噜交 git 补丁（SD-181） |
 | single_extra.py | 单册追加正文节（SD-116） | 速查改为独立成册（SD-146） |
+
+## 2026-12-05 归档（工程清单 UNU-06）
+
+四库活跃代码、门禁、测试、shell 脚本、launch.json、技能目录均零引用（只在 prompt/archive 旧规则与 CHANGELOG 里出现），移入本目录：closeout.py、diff_body.py、manual_list.py、sandbox.sh、split_table.py、table_diff.py、word_sync.py。要用时从这里拿回 tools/。
