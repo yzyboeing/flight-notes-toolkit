@@ -41,10 +41,10 @@ def scale():
     secs = sorted(f for f in glob.glob(os.path.join(G, 'notes_src', '[1-9] *', '*.md'))
                   if re.match(r'\d+\.\d+ ', os.path.basename(f)))
     chapters = sorted({os.path.basename(os.path.dirname(f)) for f in secs})
-    entries = sum(len(re.findall(r'(?m)^### \d+\. ', read(f))) for f in secs)
+    texts = [read(f) for f in secs]      # 12-05 PERF-05：69 节只读一遍
+    entries = sum(len(re.findall(r'(?m)^### \d+\. ', t)) for t in texts)
     main, cell = set(), set()
-    for f in secs:
-        t = read(f)
+    for t in texts:
         main.update(x.strip() for x in re.findall(r'%%FIG%%\s*figures/([^|\n]+?)\s*\|', t))
         cell.update(re.findall(r'<img[^>]*src="figures/([^"]+)"', t))
     fig_dir = os.path.join(G, 'notes_src', 'figures')
@@ -53,7 +53,7 @@ def scale():
 
 
 def checks():
-    out = sh('python3', os.path.join(PUB, 'tools', 'check_src.py'), '--src', 'notes_src', cwd=G)
+    out = sh('python3', os.path.join(PUB, 'tools', 'check_src.py'), '--src', 'notes_src', '--quiet', cwd=G)
     errs = len(re.findall(r'(?m)^\s*错误\s', out))
     warns = len(re.findall(r'(?m)^\s*警告\s', out))
     hints = {}
