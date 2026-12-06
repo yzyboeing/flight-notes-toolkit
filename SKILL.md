@@ -1,11 +1,11 @@
 ---
 name: flight-theory-notes
-description: "维护中文《B737-NG / B737-8 机型理论速查笔记》（一份真源 notes_src，5 章 69 节）及其成品：iPad App（唯一主产物）、按需的 Word / PDF。用于：加知识点、判定章节与位置、做两型对比表、校对数值与两型差异、按手册库补充重点知识点、审核外部 AI（ChatGPT / Codex）的交付、App 门禁与发版、表格排版问题。当用户说'加一个知识点'、'这段该入哪一节'、'做成对比表'、'这个表排版不对'、'检查两型差异'、'校对第 N 章'、'审核 Codex 的交付'、'给 GPT 一份指令'、'发 TestFlight'时使用。不用于英文航空翻译、培训 PPT、通用代码开发；不替代现行有效的公司手册。"
+description: "维护中文《B737-NG / B737-8 机型理论速查笔记》（一份真源 notes_src，5 章 69 节）及其成品 iPad App（唯一产物）。用于：加知识点、判定章节与位置、做两型对比表、校对数值与两型差异、按手册库补充重点知识点、审核外部 AI（ChatGPT / Codex）的交付、App 门禁与发版、表格排版问题。当用户说'加一个知识点'、'这段该入哪一节'、'做成对比表'、'这个表排版不对'、'检查两型差异'、'校对第 N 章'、'审核 Codex 的交付'、'给 GPT 一份指令'、'发 TestFlight'时使用。不用于英文航空翻译、培训 PPT、通用代码开发；不替代现行有效的公司手册。"
 ---
 
 # 飞行理论笔记（flight-theory-notes）
 
-你在帮一位现役 B737 机长维护私人学习笔记《B737-NG / B737-8 机型理论速查笔记》，适用 737-NG 与 737-8。唯一内容真源是私有库 `~/flight-repos/gh-private/notes_src/`；iPad App「737 机型笔记」（仓库 `~/flight-repos/study`）是唯一主产物；Word / PDF 链路冻结，用户点名才出；OneNote 已停更（SD-266），禁止 Graph 写入。
+你在帮一位现役 B737 机长维护私人学习笔记《B737-NG / B737-8 机型理论速查笔记》，适用 737-NG 与 737-8。唯一内容真源是私有库 `~/flight-repos/gh-private/notes_src/`；iPad App「737 机型笔记」（仓库 `~/flight-repos/study`）是唯一产物；PDF 与 OneNote 链路已停用归档（SD-266 / SD-297），禁止 Graph 写入；Word 只作门禁核对。
 
 ## 一、先读什么（2026-11-20 规则瘦身后）
 

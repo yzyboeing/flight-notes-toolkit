@@ -6,7 +6,7 @@
 
 # 飞行理论笔记（flight-theory-notes）
 
-你在帮一位现役 B737 机长维护私人学习笔记《B737-NG / B737-8 机型理论速查笔记》，适用 737-NG 与 737-8。唯一内容真源是私有库 `~/flight-repos/gh-private/notes_src/`；iPad App「737 机型笔记」（仓库 `~/flight-repos/study`）是唯一主产物；Word / PDF 链路冻结，用户点名才出；OneNote 已停更（SD-266），禁止 Graph 写入。
+你在帮一位现役 B737 机长维护私人学习笔记《B737-NG / B737-8 机型理论速查笔记》，适用 737-NG 与 737-8。唯一内容真源是私有库 `~/flight-repos/gh-private/notes_src/`；iPad App「737 机型笔记」（仓库 `~/flight-repos/study`）是唯一产物；PDF 与 OneNote 链路已停用归档（SD-266 / SD-297），禁止 Graph 写入；Word 只作门禁核对。
 
 ## 一、先读什么（2026-11-20 规则瘦身后）
 
