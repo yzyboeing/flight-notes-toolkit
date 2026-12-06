@@ -18,16 +18,25 @@ def load_check_src():
 
 
 def legacy_oracle():
-    """归档的 check_layout.py 里 R5 原文，按单文件执行，返回报错的条目数。"""
-    src = open(os.path.join(TOOLS, 'archive', 'check_layout.py'), encoding='utf-8').read()
-    blk = src[src.index('R5_EXEMPT = '):src.index('# V 成品通用校验')]
-    blk = blk.replace("for _f in sorted(_g.glob(os.path.join(REPO, 'notes_src/[1-6]*/*.md'))):", 'for _f in [FILE]:')
-    blk = blk.replace("open(_f, encoding='utf-8').read()", 'BODY')
+    """原 check_layout.py（已从 tools/archive 移除，历史保留在 git）中冻结的 R5 参照实现。"""
+    R5_EXEMPT = {
+        ('*', '电气故障处置'), ('*', '各类液压故障处置'), ('*', '备用液压故障的处置'),
+        ('*', 'GPS 干扰对各系统的影响'), ('*', '起飞程序职责交接与推力管理矩阵'),
+    }
 
     def run(body):
         out = []
-        env = {'re': re, 'os': os, 'FILE': '1.1 测试.md', 'BODY': body, 'err': lambda c, msg: out.append(msg)}
-        exec(blk, env)
+        _sec = '1.1'
+        for _m in re.finditer(r'(?ms)^#{3,4} ([^\n]*)\n(.*?)(?=^#{2,4} |\Z)', body):
+            _id = _m.group(1).split('　')[0].split(' ')[0]
+            if (_sec, _id) in R5_EXEMPT or any(_a in ('*', _sec) and len(_b) > 3 and _b in _m.group(1) for _a, _b in R5_EXEMPT):
+                continue
+            _tb = list(re.finditer(r'(?s)<table[^>]*>.*?</table>', _m.group(2)))
+            _hd = lambda t: re.sub(r'<[^>]+>|\s', '', (re.search(r'<tr class="hdr">(.*?)</tr>', t, re.S) or [0, ''])[1])
+            for _a, _b in zip(_tb, _tb[1:]):
+                _gap = [p.strip() for p in re.split(r'\n\s*\n', _m.group(2)[_a.end():_b.start()]) if p.strip()]
+                if _hd(_a.group(0)) and _hd(_a.group(0)) == _hd(_b.group(0)) and all(p.startswith('注') for p in _gap):
+                    out.append(_m.group(1).strip()[:24])
         return len(out)
     return run
 
