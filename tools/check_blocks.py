@@ -5,7 +5,7 @@
 用法：
     python3 tools/check_blocks.py --src notes_src [--only 1.6]
 
-在笔记主库根目录执行。这是 check_src.py（查源头）与 verify.py（查排版）之外的第三套校验，
+在笔记主库根目录执行。这是 check_src.py（查源头）之外的又一套校验（原与 verify.py 查排版并列；verify 随 PDF 停用归档，SD-297），
 专查「块编号形态」是否自洽——任何模型整理完都必须跑过这一关，不靠人肉复核。
 
 检查项：

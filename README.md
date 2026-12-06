@@ -17,9 +17,9 @@
 这套工具的思路是把笔记拆成两层：
 
 - **内容层** —— 一节一个 markdown 文件，用极少的标记表达「这是阈值」「这是共性前提」「这是补充说明」，人可读、可 diff、可版本管理
-- **呈现层** —— iPad App 是唯一主产物。也可按需用渲染器生成带自动列宽、超链接目录的 A4 横版 Word / PDF。
+- **呈现层** —— iPad App 是唯一产物。Word 渲染器（`build_docx.js`）只用于学习系统门禁的同版核对。
 
-自 2026-11-19 起 OneNote 彻底停更（SD-266）。`tools/onenote/onenote_conv.py` 原路径保留，供 App 工具链本地转换。其余写入脚本只作历史留档，禁止执行 Graph 写入。
+2026-12-05 起 PDF 成品、速查本与 OneNote 链路停用（SD-297），相关脚本移入 `tools/archive/` 只作历史留档；禁止执行 Graph 写入。
 
 改内容只动 markdown，排版规则改一次全库生效。
 
@@ -35,7 +35,8 @@ prompt/archive/                冻结的旧规则（2026-11-20 规则瘦身前�
 tools/assemble.py     从源文件组装章节 md 与全书 md
 tools/build_docx.js   md + 内嵌 HTML 表格 → A4 横版 docx
 tools/check_src.py    源文件校验（front matter / id / 双链 / 标签配对 / MANIFEST 对账）
-tools/verify.py       交付前 PDF 校验
+tools/sync.sh         私有库一键校验 + 提交（--check 只校验）
+tools/archive/        已停用的脚本（PDF / 速查 / OneNote 链路等）
 examples/             源格式示例
 ```
 
@@ -81,12 +82,9 @@ python3 tools/assemble.py --src <笔记仓库>/notes_src   # 源文件 → build
 
 DOC_AUTHOR="by　某某" NODE_PATH=./node_modules \
   node tools/build_docx.js build/full.md build/manual.docx
-
-soffice --headless --convert-to pdf --outdir build build/manual.docx
-python3 tools/verify.py build/manual.pdf   # 空白页 / 标签泄漏 / 项目符号 / front matter
 ```
 
-**两套校验都要跑。** `check_src.py` 查源头，`verify.py` 查排版结果——源码干净不代表排版没问题，反过来也一样。
+Word 只作核对用；PDF 转换与 PDF 排版校验（原 `verify.py` 等）已随 PDF 成品停用（SD-297）。
 
 生成的 docx 打开后按 **Ctrl+A → F9** 刷新目录（TOC 是 Word 域，首次打开为空）。
 
@@ -96,7 +94,7 @@ python3 tools/verify.py build/manual.pdf   # 空白页 / 标签泄漏 / 项目�
 
 推荐采用两阶段工作流：先由 ChatGPT 讨论原始材料、确认整理方案，再由 Codex 使用本工具链执行组装、渲染和复核。笔记正文不放在本公开仓库，而是放在私有的 [`flight-theory-notes`](https://github.com/yzyboeing/flight-theory-notes) 仓库。
 
-私有库的日常更新流程是：新增或修订 `notes_src/` → 更新 `MANIFEST.txt` 和目录 → 运行 `assemble.py` → 生成 DOCX → 转换 PDF → 运行 `verify.py` → 更新版本记录。公开库只在工具、通用规则或排版行为发生可复用变化时更新；个人资料和具体受控内容永远不应提交到这里。
+私有库的日常更新流程是：新增或修订 `notes_src/` → 更新 `MANIFEST.txt` 和目录 → 运行 `sync.sh`（校验 + 提交）→ 学习系统门禁出 App → 更新版本记录。公开库只在工具、通用规则或排版行为发生可复用变化时更新；个人资料和具体受控内容永远不应提交到这里。
 
 规则或工具更新后，应同时核对私有库调用的工具版本，并用至少一个应触发案例、一个不应触发案例和一个失败案例进行复核。
 

@@ -73,10 +73,10 @@ STALE = [
 ]
 EXEMPT = re.compile(r'作废|不再|已删|不设|已并入|原第|旧|删除|去掉|取消|改名|不收|无前言|不标|没有|已归档|取代')   # 11-19 加「取代」：「（取代原……）」是作废说明
 
-CHECKERS = ['check_layout.py', 'check_struct.py', 'check_src.py', 'check_blocks.py', 'check_quickref.py',
-            'check_pair.py', 'check_userpins.py', 'check_linkage.py', 'check_figs.py', 'check_rules.py',
-            'verify.py', 'check_splits.py', 'check_coverage.py', 'punct_rule.py', 'fit_fix.py',
-            'check_model_symmetry.py']   # K-S37（11-19，原自称 K-S23）
+CHECKERS = ['check_struct.py', 'check_src.py', 'check_blocks.py', 'check_linkage.py', 'check_figs.py', 'check_rules.py',
+            'check_coverage.py', 'punct_rule.py', 'check_model_symmetry.py']   # K-S37（11-19，原自称 K-S23）
+# 12-05（SD-297）：check_layout / check_quickref / check_pair / check_userpins / verify / check_splits / fit_fix 随 PDF、速查、OneNote 链路归档，
+# 它们专有的 K 号移到 checks.md「已停用检查号」节（本脚本只读「检查器规则号」节）
 
 errs = []
 
@@ -129,10 +129,17 @@ def expand(cell):
 
 
 registered = set()
+_seen_rows = {}
 for line in table.splitlines():
     m = re.match(r'\|\s*(K-[^|]+?)\s*\|', line)
     if m:
-        registered.update(expand(m.group(1)))
+        codes = expand(m.group(1))
+        # 12-05：同一个 K 号登记两行（曾有 K-L8 一行旁注图逐字、一行页脚跳转）报错；带括注区分的行（如「K-P1、P2（封面）」与「（两本）」）按整格文字算不同行
+        if '（' not in m.group(1):
+            for c in codes:
+                if c in _seen_rows and not COPIES_ONLY: errs.append('K-%s 在 prompt/checks.md 里登记了两行（%s / %s）' % (c, _seen_rows[c], m.group(1)))
+                _seen_rows.setdefault(c, m.group(1))
+        registered.update(codes)
 
 src_text = {}
 for f in CHECKERS:
@@ -142,13 +149,14 @@ for f in CHECKERS:
 alltext = '\n'.join(src_text.values())
 
 # 只能在 sync 或别的脚本里实现的号：写明实现位置
-ELSEWHERE = {'RULES': 'check_rules.py', 'L7': 'check_figs.py', 'B5': 'check_gaps.py', 'Z3': 'check_overshrink.py'}
+ELSEWHERE = {'RULES': 'check_rules.py', 'L7': 'check_figs.py', 'S1': 'check_src.py', 'S2': 'check_blocks.py'}   # 12-05：S1 / S2 原只在 check_layout 里以号出现（它调 check_src / check_blocks），改按实现文件登记
 # 11-19：check_src 的 K-S22 / K-S23（第六章融合后的检查）与 check_model_symmetry 的 K-S37 只以「K-Sxx」形式出现，按实现文件登记
 ELSEWHERE.update({'S22': 'check_src.py', 'S23': 'check_src.py', 'S37': 'check_model_symmetry.py'})
 # 外部检查（实现在别的仓库，SD-244）：学习系统网页排版检查 AC1～AC10 = study/tools/test_layout.js 的 C1～C10；本机没有 study 库（如噜噜虚拟机）时只提示不报错
 EXTERNAL = {'AC%d' % n: PUB.parent / 'study' / 'tools' / 'test_layout.js' for n in range(1, 11)}
 EXTERNAL['L9'] = PUB.parent / 'gh-private' / 'figures_src' / 'qrh' / 'build_figs.py'   # 11-12：第五章旁注图最大字号 ≤ 15px（比正文小一号），出图时由 build_figs 检查
 EXTERNAL['L10'] = PUB.parent / 'gh-private' / 'figures_src' / 'check_overflow.py'   # 11-12：自绘图文字溢出（Chrome 实测）
+EXTERNAL['L8'] = PUB.parent / 'gh-private' / 'figures_src' / 'qrh' / 'check_qrh_figs.py'   # 12-05：第五章旁注图逐字核对；原靠 check_layout 文本里的「L8」字样算落实
 for code in sorted(registered) if not COPIES_ONLY else ():
     if code in EXTERNAL:
         if not EXTERNAL[code].is_file() and (code == 'AC1' or not code.startswith('AC')):   # 12-05：L9 / L10 也报（AC2～AC10 与 AC1 同文件，只报一次）

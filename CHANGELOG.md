@@ -6,6 +6,9 @@
 
 ## 未发布
 
+- SD-297（12-05）：PDF 成品、速查本与 OneNote 链路停用，31 个脚本移入 `tools/archive/`；`sync.sh` 改为校验 + 提交，`--full` 报错退出。
+- `check_figs` / `check_rules` / `check_linkage` / `check_struct`（按基线）改挂 `sync.sh --check`；R5、S4 从 `check_layout` 移进 `check_src`；`check_rules` 检查重复 K 号。
+
 ## 1.7.0（2026-11-20）
 
 - 现行规则只保留在私有笔记库的 `规则/现行规则.md`。旧规则与 SD-1～266 冻结在 `prompt/archive/2026-11-20_规则瘦身前/`。

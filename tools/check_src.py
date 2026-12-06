@@ -15,8 +15,7 @@
      —— build_docx.js 的 nCols 只按首行推算，首行 colspan 写错会静默算错整表列宽
   8. MANIFEST.txt 条目数与实际笔记数不符（警告）
 
-verify.py 查的是排版结果（空白页、跨页、标签泄漏到 PDF），
-本脚本查的是源头。两者互补，不能互相替代。
+本脚本查的是源头。原与 verify.py（查 PDF 排版结果）互补；PDF 成品 12-05 停用，verify 归档（SD-297）。
 """
 import json, io, os, re, subprocess, sys, glob, collections
 from html import unescape
@@ -163,6 +162,21 @@ def missing_inline_images(body, src_root):
 
 LAMP_ROW = re.compile(r'<tr>\s*<td>\s*(?:<strong>)?\s*信号灯\s*(?:</strong>)?\s*</td>')
 
+
+# R5（SD-154）：同一条目里同表头的两张表、中间只隔注——合成一张（12-05 第二批从 check_layout 移来：PDF 总检查归档，这条是源文件检查，保留）
+R5_EXEMPT = ('电气故障处置', '各类液压故障处置', '备用液压故障的处置', 'GPS 干扰对各系统的影响', '起飞程序职责交接与推力管理矩阵')   # 用户定为照常分表的几处（原 check_layout 范围 A）
+def same_header_tables(body):
+    """返回违反 R5 的条目标题列表。条目 = ### / #### 标题到下一个 ## ～ #### 标题；相邻两表表头（去标签与空白）相同、且中间段落全是「注」开头。"""
+    out = []
+    for m in re.finditer(r'(?ms)^#{3,4} ([^\n]*)\n(.*?)(?=^#{2,4} |\Z)', body):
+        if any(len(x) > 3 and x in m.group(1) for x in R5_EXEMPT): continue
+        tb = list(re.finditer(r'(?s)<table[^>]*>.*?</table>', m.group(2)))
+        hd = lambda t: re.sub(r'<[^>]+>|\s', '', (re.search(r'<tr class="hdr">(.*?)</tr>', t, re.S) or [0, ''])[1])
+        for a, b in zip(tb, tb[1:]):
+            gap = [p.strip() for p in re.split(r'\n\s*\n', m.group(2)[a.end():b.start()]) if p.strip()]
+            if hd(a.group(0)) and hd(a.group(0)) == hd(b.group(0)) and all(p.startswith('注') for p in gap):
+                out.append(m.group(1).strip())
+    return out
 
 def lamp_rows(body):
     """T42（12-05 深夜，SD-296；原写 T40，与 check_struct 序号表 K-T40 撞号，改号）：判断表不写「信号灯」行。图已画灯的不重复；图里没灯的，灯图并入「QRH 状况」格开头。
@@ -688,6 +702,7 @@ def main():
                 _seq.setdefault('%s·%s' % (_m.group(1).strip(), _bs[0][0]), []).append((int(_bs[0][1]), _t))
         _bad = [(k, v) for k, v in _seq.items() if len(v) >= 3 and any(v[i][0] > v[i + 1][0] for i in range(len(v) - 1))]
         if _bad: warns.append('T37 速查条目未按正文条目号排（N1）：%s' % '；'.join('%s（%s）' % (k, ' → '.join(str(x[0]) for x in v)) for k, v in _bad[:12]))
+    if not os.path.isdir(os.path.join(SRC, '3 运行规范')): errors.append('S4 第三章文件夹应为 notes_src/3 运行规范/（2026-10-25 用户改名；12-05 从 check_layout 移来）')
     # S8 节粒度（N2：5～25 条）；T36 完整版标题；L6 插图文件与图注
     for f in files:
         b = os.path.basename(f)
@@ -703,6 +718,7 @@ def main():
             if not m.group(2).strip(): errors.append('L6 %s 插图缺图注：%s' % (b[:-3], m.group(1).strip()))
         for _mi in missing_inline_images(t, SRC): errors.append('L6 %s 表内图文件不存在：%s' % (b[:-3], _mi))
         if lamp_rows(t): errors.append('T42 %s 判断表有「信号灯」行 %d 处——灯图并入「QRH 状况」格开头或交给检查单图（SD-296）' % (b[:-3], lamp_rows(t)))
+        for _r5 in same_header_tables(t): errors.append('R5 %s「%s」有两张同表头的表、中间只隔注——合成一张、注移到表下（SD-154）' % (b[:-3], _r5[:24]))
     # W13 手册用语（SD-177 / 215，2026-10-21 方案 A2）：私有库《手册用语表.json》里的禁用说法，两本去标签后逐字查（建议级）
     _wf = os.path.join(os.path.dirname(os.path.abspath(SRC.rstrip('/'))), '手册用语表.json')
     if os.path.exists(_wf):
