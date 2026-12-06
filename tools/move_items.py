@@ -240,7 +240,10 @@ def _dupkeys(txt):
     return dup
 DUPKEYS = {os.path.basename(f): d for f, t in writes.items() if f.endswith('.json') for d in [_dupkeys(t)] if d}
 if STUDY:
-    for f in glob.glob(os.path.join(os.path.expanduser(STUDY), 'bank', '*.json')):
+    # 12-05：搜索回归任务的条目键也随改号走（以前漏改、靠手工同步）；topics.json 不在此改——它的键按自身版本戳经迁移表解析，改成新号会二次迁移（b2cb1f8 教训）；
+    #   groups.json 是节内序号区间、qr_directory.py 是区间写法，改号后须人工核对（构建 / check_src S9 会拦）
+    for f in glob.glob(os.path.join(os.path.expanduser(STUDY), 'bank', '*.json')) + [os.path.join(os.path.expanduser(STUDY), 'tools', 'search_tasks.json')]:
+        if not os.path.exists(f): continue
         t = io.open(f, encoding='utf-8').read(); t2 = conv(t, json_style=True)
         if t2 != t: writes[f] = t2
 if PROMPT:
