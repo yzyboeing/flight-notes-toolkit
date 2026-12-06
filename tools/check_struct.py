@@ -16,10 +16,19 @@
   T27 标注与成品不符（SD-205，读成品 docx：显式居中列没居中、首列出现圆点）
   T25 多列表取值列仍加点（SD-204）；T26 文字两型表只有一行差异（SD-204）
   T24 句末标点规则 A：punct_rule.py 高把握违例（错误）；存疑只计数
-用法：python3 check_struct.py [--repo 笔记库] [--only T18,T20]   只读。退出码：有 T24 错误为 1。"""
+用法：python3 check_struct.py [--repo 笔记库] [--only T18,T20] [--docx 门禁同版.docx] [--baseline 基线.json] [--write-baseline 基线.json]\n退出码：有错误级（T19 T24 T27～T31 T40）为 1；给 --baseline 时只算基线外新增。"""
 import io, os, re, glob, sys, json
 REPO = os.path.abspath(os.path.expanduser(sys.argv[sys.argv.index('--repo') + 1] if '--repo' in sys.argv else '~/flight-repos/gh-private'))
 ONLY = set(sys.argv[sys.argv.index('--only') + 1].split(',')) if '--only' in sys.argv else None
+# 12-05：读成品 docx 的 T27 / T30 / P06 改读门禁同版 Word（--docx；sync.sh 从 study/build/gate_docx.json 取）。
+# 原读 build/ 下 11-10 停更的旧成品，T27 报的 8 条全是旧成品造成的。没给 --docx 时仍读 build/（兼容）。
+DOCX_ARG = os.path.abspath(os.path.expanduser(sys.argv[sys.argv.index('--docx') + 1])) if '--docx' in sys.argv else None
+def _docx_path(name):
+    if DOCX_ARG: return DOCX_ARG if name == 'B737机型理论速查笔记.docx' else ''
+    return os.path.join(REPO, 'build', name)
+# 12-05：--baseline 存量逐条登记（同 study k17_baseline.json），只有基线外新增的错误级条目才判失败；--write-baseline 重写基线
+BASE_ARG = sys.argv[sys.argv.index('--baseline') + 1] if '--baseline' in sys.argv else None
+WRITE_BASE = sys.argv[sys.argv.index('--write-baseline') + 1] if '--write-baseline' in sys.argv else None
 TOTAL = 16838 - 2 * 1440            # 横版版心（DXA），与 build_docx 同口径的近似
 CJK_W, LAT_W, PAD, DOT = 180, 95, 300, 160   # 9pt：汉字 180、西文约 95；格内边距；圆点悬挂
 
@@ -56,7 +65,7 @@ def _docx_grid(path):
         out.append((grid, hdr0, c0, hdrall))
     return out
 for _bk0, _p0 in (('速查', 'B737机型理论速查.docx'), ('全书', 'B737机型理论速查笔记.docx')):
-    for _g, _h0, _c0, _ha in _docx_grid(os.path.join(REPO, 'build', _p0)):
+    for _g, _h0, _c0, _ha in _docx_grid(_docx_path(_p0)):
         _GRIDS.setdefault((_bk0, _ha, len(_g)), _g)
 
 def tables(f):
@@ -187,7 +196,7 @@ def _docx_tables(path):
             rows.append(cells)
         out.append(rows)
     return out
-_DOCX = {'速查': _docx_tables(os.path.join(REPO, 'build', 'B737机型理论速查.docx')), '全书': _docx_tables(os.path.join(REPO, 'build', 'B737机型理论速查笔记.docx'))}
+_DOCX = {'速查': _docx_tables(_docx_path('B737机型理论速查.docx')), '全书': _docx_tables(_docx_path('B737机型理论速查笔记.docx'))}
 def _norm(s): return re.sub(r'[\s\u200b\u2060\u00ad●•–]', '', s)
 for f in FILES:
     fn = '速查' if f.endswith('速查源.md') else os.path.basename(f).split(' ')[0]
@@ -223,7 +232,7 @@ for f in FILES:
 #   读成品 docx 的实际列宽：首列宽 ≥ 版心 25%，只有一格撑满（最宽一段 ≥ 列宽 90%），其余格最宽也不到列宽 60% → 这一格折行 / 括注另行，首列收窄
 #   以前漏掉：T14 量的是「列宽比最长一行宽多少」，被一格撑满的列最长一行正好等于列宽，量出来空白为 0
 for _bk, _p in (('速查', 'B737机型理论速查.docx'), ('全书', 'B737机型理论速查笔记.docx')):
-    for grid, h0, c0, _ha in _docx_grid(os.path.join(REPO, 'build', _p)):
+    for grid, h0, c0, _ha in _docx_grid(_docx_path(_p)):
         if len(grid) < 2 or len(c0) < 3: continue
         W = grid[0]
         if W < 0.25 * TOTAL: continue
@@ -319,7 +328,7 @@ sys.argv_bak = sys.argv
 try:
     import importlib.util
     sp = importlib.util.spec_from_file_location('punct_rule', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'punct_rule.py'))
-    tmp = '/tmp/_punct_%d.json' % os.getpid()
+    import tempfile; tmp = os.path.join(tempfile.gettempdir(), '_punct_%d.json' % os.getpid())
     sys.argv = ['punct_rule.py', '--repo', REPO, '--report', tmp]
     import contextlib
     with contextlib.redirect_stdout(io.StringIO()):
@@ -335,4 +344,17 @@ c = Counter(x[0] for x in OUT)
 print('check_struct：%s；句末标点存疑 %d 处（不算错误）' % ('、'.join('%s %d' % kv for kv in sorted(c.items())) or '无', N_DOUBT))
 for r, f, t, m in OUT: print('  [%s] %s「%s」：%s' % (r, f, t[:30], m))
 # T32 / T35 为错误级（SD-209），但存量（70 / 34 处）要在批 2～3 清零后才加入退出码；sync 输出里照常计数
-sys.exit(1 if any(c.get(k) for k in ('T19', 'T24', 'T27', 'T28', 'T29', 'T30', 'T31')) else 0)
+# 12-05：T40（序号表编号，checks.md 登记为错误）原漏在退出码外，补上
+ERR = ('T19', 'T24', 'T27', 'T28', 'T29', 'T30', 'T31', 'T40')
+LINE = lambda x: '[%s] %s「%s」：%s' % (x[0], x[1], x[2][:30], x[3])
+if WRITE_BASE:
+    json.dump(sorted(LINE(x) for x in OUT if x[0] in ERR), open(WRITE_BASE, 'w', encoding='utf-8'), ensure_ascii=False, indent=0)
+    print('已写结构检查基线 %s（错误级 %d 条）' % (WRITE_BASE, sum(1 for x in OUT if x[0] in ERR)))
+if BASE_ARG:
+    base = set(json.load(open(BASE_ARG, encoding='utf-8'))) if os.path.exists(BASE_ARG) else set()
+    new_err = [x for x in OUT if x[0] in ERR and LINE(x) not in base]
+    gone = len(base - {LINE(x) for x in OUT})
+    print('基线 %d 条（已消 %d）；基线外新增错误级 %d 条' % (len(base), gone, len(new_err)))
+    for x in new_err: print('  新增  ' + LINE(x))
+    sys.exit(1 if new_err else 0)
+sys.exit(1 if any(c.get(k) for k in ERR) else 0)

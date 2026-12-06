@@ -88,8 +88,17 @@ fi
 # 12-05 审计：配图检查器原先没有任何入口自动跑（K-L8 / K-L10 / 输出名核对），接进第 1 步。
 # 输出名与受管块核对不到 1 秒、QRH 旁注图逐字核对约 12 秒，每次都跑；文字溢出要用 Chrome 排全部自绘图（约 80 秒），
 # 只在未提交改动或未推送提交碰到 figures_src 或 notes_src/figures 时跑（推上去的图都经过这一步）。
+# 12-05 第二批：原来只经 check_layout（PDF 总检查）或 --full 才跑的源级检查器改挂这里，硬失败（PDF 链停用后不能无处运行）
+mkdir -p build
+python3 "$TOOLKIT/check_figs.py" "$ROOT" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || die "自绘图数值核对（K-L7 check_figs.py）未通过，已中止"
+python3 "$TOOLKIT/check_rules.py" "$ROOT" | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || die "规则自检（K-RULES check_rules.py）未通过，已中止"
+python3 "$TOOLKIT/check_linkage.py" --repo "$ROOT" --out build/联动检查报告.md | tail -1; [ "${PIPESTATUS[0]}" = 0 ] || die "联动检查有断链（build/联动检查报告.md），已中止"
+# check_struct：存量错误逐条登记在 结构检查基线.json，只有新增才中止；读成品的 T27 / T30 用学习系统门禁同版 Word
+GD="$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['docx'])" "$ROOT/../study/build/gate_docx.json" 2>/dev/null || true)"
+if [ -n "$GD" ] && [ -f "$GD" ]; then SD=(--docx "$GD"); else SD=(--docx /nonexistent); warn "没有学习系统门禁同版 Word（study/build/gate_docx.json），T27 / T30 本次未查"; fi
+python3 "$TOOLKIT/check_struct.py" --repo "$ROOT" "${SD[@]}" --baseline "$ROOT/结构检查基线.json" > build/结构检查报告.md 2>&1 || { grep -E '^check_struct|^基线|新增' build/结构检查报告.md; die "结构检查有基线外新增错误（build/结构检查报告.md），已中止"; }
+ok "$(head -1 build/结构检查报告.md | sed "s/；句末.*//")；$(grep '^基线' build/结构检查报告.md)"
 if [ -d figures_src ]; then
-  mkdir -p build
   python3 figures_src/check_outkeys.py . >/dev/null || { python3 figures_src/check_outkeys.py . | tail -15; die "绘图脚本输出名核对未通过，已中止"; }
   python3 figures_src/qrh/build_figs.py notes_src --check | tail -3 ; [ "${PIPESTATUS[0]}" = 0 ] || die "QRH 受管块与叠加层不一致（build_figs.py --check），已中止"
   PJ="$HOME/flight-repos/校对/_work/pages.jsonl"   # check_qrh_figs 的手册逐页全文索引（校对/_work/idx.py、pdf_index.py 生成）
