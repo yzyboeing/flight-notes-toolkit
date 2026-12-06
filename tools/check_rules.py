@@ -156,6 +156,7 @@ ELSEWHERE.update({'S22': 'check_src.py', 'S23': 'check_src.py', 'S37': 'check_mo
 EXTERNAL = {'AC%d' % n: PUB.parent / 'study' / 'tools' / 'test_layout.js' for n in range(1, 11)}
 EXTERNAL['L9'] = PUB.parent / 'gh-private' / 'figures_src' / 'qrh' / 'build_figs.py'   # 11-12：第五章旁注图最大字号 ≤ 15px（比正文小一号），出图时由 build_figs 检查
 EXTERNAL['L10'] = PUB.parent / 'gh-private' / 'figures_src' / 'check_overflow.py'   # 11-12：自绘图文字溢出（Chrome 实测）
+EXTERNAL['L11'] = PUB.parent / 'study' / 'tests' / 'test_fig_cap.py'   # 12-06 SD-298：插图未点开时图内最大字 ≤ 正文 15px，sync.sh 第 1 步调用
 EXTERNAL['L8'] = PUB.parent / 'gh-private' / 'figures_src' / 'qrh' / 'check_qrh_figs.py'   # 12-05：第五章旁注图逐字核对；原靠 check_layout 文本里的「L8」字样算落实
 for code in sorted(registered) if not COPIES_ONLY else ():
     if code in EXTERNAL:

@@ -51,6 +51,7 @@
 | K-L8 | 错误 | 第五章检查单旁注图（gh-private figures_src/qrh，叠加层 + 自动提取原文）：该检查单范围内按序逐字核两型中文 QRH 原文；两型英文差异逐处在叠加层 en_diff 交代（tag / omitted）且落到实处；旁注每条有出处（手册、页、原文片段）且原文在该页、数字有着落；灯名核英文 QRH 书名下灯组或 FCOM；液压部件核 FCOM 13.20；受管块（旁注编号表、灯图宽度）与叠加层一致；旁注全文不与本条注重复（第五轮，用户 11-10 第 6～12 条） | P05 |
 | K-L9 | 错误 | `figures_src/qrh/build_figs.py` 出图时：第五章检查单旁注图、液压供压影响图的**最大字号 × 显示宽 ÷ 画布宽 ≤ 15px（检查单图画布 1760、显示 917，旁注栏加宽少折行，用户 11-12）**（图里最大的字比笔记正文 16px 小一号，最小不设限，用户 11-12）；App 显示宽由 `figures_src/fig_widths.py` 量字号后写 study `tools/fig_widths.json`（显示宽 = min(727, 画布宽 × 12.5 ÷ 图内正文字号, 画布宽 × 15 ÷ 图内最大字号)），未登记的大图构建报错；study `test_layout.js` C11 核渲染宽 ≤ 登记宽 | P05 |
 | K-L10 | 错误 | `figures_src/check_overflow.py`：全部可重画的自绘图在 Chrome 里实际排版，文字不得超出画布或所在卡片（用户 11-12「有文字溢出」）；figkit `card()` 一行放不下时自动按比例缩小该行字号；例外登记在脚本 OK 表并写理由 | P05 |
+| K-L11 | 错误 | study `tests/test_fig_cap.py`：全部 %%FIG%% 插图按 App 实际显示宽（调 study.py `_fig_design_w/_wl`）算屏上最大字 ≤ 正文 15px（SD-298，用户 12-06「图片未点击放大查看的时候，图片中的文字不能大于笔记正文文字」）；与 11px 下限冲突的图登记 PENDING，修好即删 | P05 |
 | K-S10 | 错误 | 源文件引用的图（`figures/…`）没有入库（git 未跟踪）——bundle 与 GitHub 备份会缺图，换机 / 噜噜重建失败（2026-10-21：figures/nd/ 被 .gitignore 挡掉） | 硬约束 |
 | K-L6 | 错误 | 插图文件存在、有图注 | P04 |
 | K-L7 | 错误 | `check_figs.py`：自绘图源码（私有库 `figures_src/figs.py`）里的数值在所在节两本正文里找得到（示意值登记 FIGVALS_OK）；TYPEVALS 登记的两型数值与正文机型一致 | P05 |

@@ -78,6 +78,12 @@ if [ -d figures_src ]; then
   [ -f "$PJ" ] || die "QRH 旁注图逐字核对缺原文提取 $PJ（在 ~/flight-repos/校对/_work 用 idx.py / pdf_index.py 重建），已中止"
   python3 figures_src/qrh/check_qrh_figs.py "$PJ" > build/QRH旁注图核对.log 2>&1 || { tail -15 build/QRH旁注图核对.log; die "QRH 旁注图逐字核对未通过（build/QRH旁注图核对.log），已中止"; }
   ok "QRH 旁注图逐字核对通过"
+  # 12-06 SD-298 K-L11：插图未点开时图内最大字 ≤ 正文 15px（显示宽取 study 库 fig_widths.json，同构建入口）
+  FC="$ROOT/../study/tests/test_fig_cap.py"
+  if [ -f "$FC" ]; then
+    STUDY_NOTES_REPO="$ROOT" python3 "$FC" > build/图内字号上限.log 2>&1 || { tail -15 build/图内字号上限.log; die "图内最大字大于正文 15px（K-L11，build/图内字号上限.log），已中止"; }
+    ok "图内字号上限（K-L11）通过"
+  else warn "没有 study 库，K-L11 图内字号上限本次未查"; fi
   if [ -n "$(git status --porcelain -- figures_src notes_src/figures)$(git diff --name-only '@{u}..HEAD' -- figures_src notes_src/figures 2>/dev/null)" ]; then
     python3 figures_src/check_overflow.py > build/配图溢出检查.log 2>&1 || { tail -15 build/配图溢出检查.log; die "配图文字溢出（build/配图溢出检查.log），已中止"; }
     ok "配图文字溢出检查通过"
