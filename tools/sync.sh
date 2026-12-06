@@ -87,14 +87,16 @@ if [ -f "$TOOLKIT/check_blocks.py" ]; then
 fi
 # 12-05 审计：配图检查器原先没有任何入口自动跑（K-L8 / K-L10 / 输出名核对），接进第 1 步。
 # 输出名与受管块核对不到 1 秒、QRH 旁注图逐字核对约 12 秒，每次都跑；文字溢出要用 Chrome 排全部自绘图（约 80 秒），
-# 只在本次要提交的改动碰到 figures_src 或 notes_src/figures 时跑（已提交的图都经过这一步）。
+# 只在未提交改动或未推送提交碰到 figures_src 或 notes_src/figures 时跑（推上去的图都经过这一步）。
 if [ -d figures_src ]; then
   mkdir -p build
   python3 figures_src/check_outkeys.py . >/dev/null || { python3 figures_src/check_outkeys.py . | tail -15; die "绘图脚本输出名核对未通过，已中止"; }
   python3 figures_src/qrh/build_figs.py notes_src --check | tail -3 ; [ "${PIPESTATUS[0]}" = 0 ] || die "QRH 受管块与叠加层不一致（build_figs.py --check），已中止"
-  python3 figures_src/qrh/check_qrh_figs.py > build/QRH旁注图核对.log 2>&1 || { tail -15 build/QRH旁注图核对.log; die "QRH 旁注图逐字核对未通过（build/QRH旁注图核对.log），已中止"; }
+  PJ="$HOME/flight-repos/校对/_work/pages.jsonl"   # check_qrh_figs 的手册逐页全文索引（校对/_work/idx.py、pdf_index.py 生成）
+  [ -f "$PJ" ] || die "QRH 旁注图逐字核对缺原文提取 $PJ（在 ~/flight-repos/校对/_work 用 idx.py / pdf_index.py 重建），已中止"
+  python3 figures_src/qrh/check_qrh_figs.py "$PJ" > build/QRH旁注图核对.log 2>&1 || { tail -15 build/QRH旁注图核对.log; die "QRH 旁注图逐字核对未通过（build/QRH旁注图核对.log），已中止"; }
   ok "QRH 旁注图逐字核对通过"
-  if [ -n "$(git status --porcelain -- figures_src notes_src/figures)" ]; then
+  if [ -n "$(git status --porcelain -- figures_src notes_src/figures)$(git diff --name-only '@{u}..HEAD' -- figures_src notes_src/figures 2>/dev/null)" ]; then
     python3 figures_src/check_overflow.py > build/配图溢出检查.log 2>&1 || { tail -15 build/配图溢出检查.log; die "配图文字溢出（build/配图溢出检查.log），已中止"; }
     ok "配图文字溢出检查通过"
   fi
