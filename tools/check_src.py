@@ -152,6 +152,15 @@ def check_note_lines(body, filename, offset=0):
 SKELETON_LABELS = {'判断与决策参考', '背景知识', '结构说明', '检查单与重要项目说明', '两型检查单差异', '现象', '处置思路', '处置'}
 
 
+INLINE_IMG = re.compile(r'<img\b[^>]*?\bsrc="(figures/[^"]+)"')
+
+
+def missing_inline_images(body, src_root):
+    """L6b（12-05 晚）：正文表格里 <img src="figures/…"> 引用的图必须在磁盘上。
+    L6 只查 %%FIG%% 行；S10 比 git 索引、且正则遇空格截断——12-05 误移一张文件名带空格的格内灯图（座舱温度高BAT BUS SECT 2…）两处都没拦住，门禁出 Word 时才炸。"""
+    return sorted({m for m in INLINE_IMG.findall(body) if not os.path.exists(os.path.join(src_root, m))})
+
+
 def check_numeric_rules(body, filename, offset=0):
     s39, s40, s41, s42 = [], [], [], []
     headings = list(re.finditer(r'^### (.+)$', body, re.M))
@@ -683,6 +692,7 @@ def main():
             fp = os.path.join(SRC, m.group(1).strip())
             if not os.path.exists(fp): errors.append('L6 %s 插图文件不存在：%s' % (b[:-3], m.group(1).strip()))
             if not m.group(2).strip(): errors.append('L6 %s 插图缺图注：%s' % (b[:-3], m.group(1).strip()))
+        for _mi in missing_inline_images(t, SRC): errors.append('L6 %s 表内图文件不存在：%s' % (b[:-3], _mi))
     # W13 手册用语（SD-177 / 215，2026-10-21 方案 A2）：私有库《手册用语表.json》里的禁用说法，两本去标签后逐字查（建议级）
     _wf = os.path.join(os.path.dirname(os.path.abspath(SRC.rstrip('/'))), '手册用语表.json')
     if os.path.exists(_wf):
@@ -709,7 +719,7 @@ def main():
         _refs = set()
         for f in files + [os.path.join(_root, '速查', '速查源.md')]:
             if os.path.exists(f):
-                _refs |= {'notes_src/' + m for m in re.findall(r'figures/[^\s|)\]"\'<>]+\.(?:png|jpe?g|svg)', io.open(f, encoding='utf-8').read())}
+                _tx = io.open(f, encoding='utf-8').read(); _refs |= {'notes_src/' + m for m in re.findall(r'figures/[^\s|)\]"\'<>]+\.(?:png|jpe?g|svg)', _tx) + INLINE_IMG.findall(_tx)}   # 12-05：src="…" 里的文件名可带空格，整串取
         _un = sorted(r for r in _refs if r not in _trk)
         if _un: errors.append('S10 %d 张引用的图没有入库（git add -f，并检查 .gitignore 是否挡掉了子目录）：%s' % (len(_un), '、'.join(_un[:10])))
     # S11 公司名不进成品（2026-10-22 用户：「整个笔记中不要出现××等信息，不同标准可用遵照公司实际要求」（××为公司简称；名单只放私有库《成品禁用词.json》，公开库不写））：
