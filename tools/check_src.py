@@ -161,6 +161,15 @@ def missing_inline_images(body, src_root):
     return sorted({m for m in INLINE_IMG.findall(body) if not os.path.exists(os.path.join(src_root, m))})
 
 
+LAMP_ROW = re.compile(r'<tr>\s*<td>\s*(?:<strong>)?\s*信号灯\s*(?:</strong>)?\s*</td>')
+
+
+def lamp_rows(body):
+    """T40（12-05 深夜，SD-296）：判断表不写「信号灯」行。图已画灯的不重复；图里没灯的，灯图并入「QRH 状况」格开头。
+    12-05 先删了 84 行、留 11 行，用户看到有的有有的没有，裁定全书一律不留。"""
+    return len(LAMP_ROW.findall(body))
+
+
 def check_numeric_rules(body, filename, offset=0):
     s39, s40, s41, s42 = [], [], [], []
     headings = list(re.finditer(r'^### (.+)$', body, re.M))
@@ -693,6 +702,7 @@ def main():
             if not os.path.exists(fp): errors.append('L6 %s 插图文件不存在：%s' % (b[:-3], m.group(1).strip()))
             if not m.group(2).strip(): errors.append('L6 %s 插图缺图注：%s' % (b[:-3], m.group(1).strip()))
         for _mi in missing_inline_images(t, SRC): errors.append('L6 %s 表内图文件不存在：%s' % (b[:-3], _mi))
+        if lamp_rows(t): errors.append('T40 %s 判断表有「信号灯」行 %d 处——灯图并入「QRH 状况」格开头或交给检查单图（SD-296）' % (b[:-3], lamp_rows(t)))
     # W13 手册用语（SD-177 / 215，2026-10-21 方案 A2）：私有库《手册用语表.json》里的禁用说法，两本去标签后逐字查（建议级）
     _wf = os.path.join(os.path.dirname(os.path.abspath(SRC.rstrip('/'))), '手册用语表.json')
     if os.path.exists(_wf):
