@@ -32,7 +32,8 @@ WRITE_BASE = sys.argv[sys.argv.index('--write-baseline') + 1] if '--write-baseli
 TOTAL = 16838 - 2 * 1440            # 横版版心（DXA），与 build_docx 同口径的近似
 CJK_W, LAT_W, PAD, DOT = 180, 95, 300, 160   # 9pt：汉字 180、西文约 95；格内边距；圆点悬挂
 
-def plain(s): return re.sub(r'<[^>]+>', '', s).replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&').strip()
+_TAG_RE = re.compile(r'<[^>]+>')
+def plain(s): return _TAG_RE.sub('', s).replace('&lt;', '<').replace('&gt;', '>').replace('&amp;', '&').strip()
 def tw(s):  # 估算一行文字宽（DXA）
     p = plain(s)
     return sum(CJK_W if ord(c) > 0x2000 else LAT_W for c in p)
@@ -43,10 +44,21 @@ import importlib.util as _iu
 _sp = _iu.spec_from_file_location('fixw_fit', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'fixw_fit.py')); FF = _iu.module_from_spec(_sp); _sp.loader.exec_module(FF)
 def rep(rule, f, title, msg): OUT.append((rule, f, title, msg))
 _GRIDS = {}   # (本, 表头首格文字, 列数) → 成品列宽（P06 用）
+_DOCX_XML_CACHE = {}
+_DOCX_GRID_CACHE = {}
+def _docx_xml(path):
+    if not path or not os.path.exists(path): return ''
+    if path not in _DOCX_XML_CACHE:
+        import zipfile
+        with zipfile.ZipFile(path) as zf:
+            _DOCX_XML_CACHE[path] = zf.read('word/document.xml').decode('utf-8')
+    return _DOCX_XML_CACHE[path]
 def _docx_grid(path):
-    import zipfile, html as _h
-    if not os.path.exists(path): return []
-    x = zipfile.ZipFile(path).read('word/document.xml').decode('utf-8'); out = []
+    import html as _h
+    if path in _DOCX_GRID_CACHE: return _DOCX_GRID_CACHE[path]
+    x = _docx_xml(path)
+    if not x: return []
+    out = []
     for m in re.finditer(r'<w:tbl>(?:(?!<w:tbl>).)*?</w:tbl>', x, re.S):
         tb = m.group(0); grid = [int(v) for v in re.findall(r'<w:gridCol w:w="(\d+)"', tb)]
         hdr0 = ''; c0 = []; hdrall = ''
@@ -63,6 +75,7 @@ def _docx_grid(path):
                 rowp = [len([p for p in re.findall(r'<w:p[ >].*?</w:p>', cc, re.S) if re.findall(r'<w:t[^>]*>([^<]*)</w:t>', p)]) for cc in tcs]
                 c0.append((ps, max(rowp)))
         out.append((grid, hdr0, c0, hdrall))
+    _DOCX_GRID_CACHE[path] = out
     return out
 for _bk0, _p0 in (('速查', 'B737机型理论速查.docx'), ('全书', 'B737机型理论速查笔记.docx')):
     for _g, _h0, _c0, _ha in _docx_grid(_docx_path(_p0)):
@@ -180,9 +193,10 @@ for f in FILES:
                 rep('T26', fn, title, '两型表只有 %d 行有差异、%d 行共有——改「项目 ｜ 说明」，差异写注' % (len(diff), len(shared)))
 # T27 标注与成品不符（SD-205）：读成品 docx——源文件表头显式 col-center（非 737 机型列）的列是否真居中；首列是否出现圆点（parallel 除外）
 def _docx_tables(path):
-    import zipfile
-    if not os.path.exists(path): return []
-    x = zipfile.ZipFile(path).read('word/document.xml').decode('utf-8'); out = []
+    import html as _h
+    x = _docx_xml(path)
+    if not x: return []
+    out = []
     for m in re.finditer(r'<w:tbl>(?:(?!<w:tbl>).)*?</w:tbl>', x, re.S):
         rows = []
         for r in re.findall(r'<w:tr[ >].*?</w:tr>', m.group(0), re.S):
@@ -190,14 +204,26 @@ def _docx_tables(path):
             for c in re.findall(r'<w:tc>.*?</w:tc>', r, re.S):
                 span = int((re.search(r'<w:gridSpan w:val="(\d+)"', c) or [0, 1])[1])
                 paras = re.findall(r'<w:p[ >].*?</w:p>', c, re.S)
-                import html as _h; txt = _h.unescape(''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', c)))
+                txt = _h.unescape(''.join(re.findall(r'<w:t[^>]*>([^<]*)</w:t>', c)))
                 jcs = [(re.search(r'<w:jc w:val="(\w+)"', p_) or [0, 'left'])[1] for p_ in paras if re.findall(r'<w:t[^>]*>([^<]*)</w:t>', p_)]
                 cells.append((span, txt, jcs, 'vMerge' in c and 'restart' not in c))
             rows.append(cells)
         out.append(rows)
     return out
-_DOCX = {'速查': _docx_tables(_docx_path('B737机型理论速查.docx')), '全书': _docx_tables(_docx_path('B737机型理论速查笔记.docx'))}
-def _norm(s): return re.sub(r'[\s\u200b\u2060\u00ad●•–]', '', s)
+_NORM_RE = re.compile(r'[\s\u200b\u2060\u00ad●•–]')
+def _norm(s): return _NORM_RE.sub('', s)
+def _index_docx(tables_list):
+    by_hdr = {}
+    for rows in tables_list:
+        seen = set()
+        for hi, r in enumerate(rows):
+            key = tuple(_norm(c[1]) for c in r)
+            if key in seen: continue
+            seen.add(key)
+            tail = _norm(''.join(c[1] for rr in rows[hi + 1:hi + 3] for c in rr))
+            by_hdr.setdefault(key, []).append((rows, hi, tail))
+    return by_hdr
+_DOCX = {'速查': _index_docx(_docx_tables(_docx_path('B737机型理论速查.docx'))), '全书': _index_docx(_docx_tables(_docx_path('B737机型理论速查笔记.docx')))}
 for f in FILES:
     fn = '速查' if f.endswith('速查源.md') else os.path.basename(f).split(' ')[0]
     D = _DOCX['速查' if fn == '速查' else '全书']
@@ -206,7 +232,9 @@ for f in FILES:
         hm = re.search(r'<tr class="hdr">(.*?)</tr>', tb, re.S)
         if not hm: continue
         ths = re.findall(r'<th([^>]*)>(.*?)</th>', hm.group(1), re.S)
-        hdr = [_norm(plain(h)) for _, h in ths]
+        hdr = tuple(_norm(plain(h)) for _, h in ths)
+        cands = D.get(hdr)
+        if not cands: continue
         ctr = []; col = 0
         for a_, h_ in ths:
             cs = int((re.search(r'colspan="(\d+)"', a_) or [0, 1])[1])
@@ -214,11 +242,8 @@ for f in FILES:
             col += cs
         par = 'parallel' in tb[:80]
         first_row = _norm(plain((re.findall(r'<tr(?![^>]*class="(?:hdr|premise|note)")[^>]*>(.*?)</tr>', tb[hm.end():], re.S) or [''])[0]))[:12]
-        for rows in D:
-            hrow = next((r for r in rows if [_norm(c[1]) for c in r] == hdr), None)
-            if not hrow: continue
-            hi = rows.index(hrow)
-            if first_row and first_row[:6] not in _norm(''.join(c[1] for r in rows[hi + 1:hi + 3] for c in r)): continue
+        for rows, hi, tail in cands:
+            if first_row and first_row[:6] not in tail: continue
             for r in rows[hi + 1:]:
                 k = 0
                 for span, txt, jcs, cont in r:

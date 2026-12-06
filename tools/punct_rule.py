@@ -49,10 +49,11 @@ def pseudo_head(attrs, body):
     return 'center' in attrs and re.fullmatch(r'\s*<strong>[^<]{1,12}</strong>\s*', body) is not None
 def fix_item(raw, want_end):
     """raw 是带标签的一项；want_end：'。' / '；' / ''"""
-    m = re.search(r'([。；;，,])((?:\s|</[a-z]+>)*)$', raw)
-    if m: raw = raw[:m.start(1)] + raw[m.start(1) + 1:]
+    while True:
+        m = re.search(r'([。；;，,]+)((?:\s|</[A-Za-z][A-Za-z0-9]*>)*)$', raw)
+        if not m: break
+        raw = raw[:m.start(1)] + raw[m.start(2):]
     if want_end:
-        m2 = re.search(r'((?:\s|</[a-z]+>)*)$', raw)
         # 句号放在闭合标签之后（与原文多数写法一致：「……</strong>。」）
         raw = raw.rstrip() + want_end
     return raw
