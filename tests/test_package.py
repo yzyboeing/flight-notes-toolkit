@@ -63,7 +63,12 @@ class PackageTest(unittest.TestCase):
             text = '---\nid: "1.1"\n---\n# 1.1 Example\n\nFictional format fixture with 〔待补来源〕.\n'
             path.write_text(text)
             cmd = [sys.executable, str(ROOT / 'tools/check_src.py'), '--src', tmp, '--quiet']
-            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            # 12-05 审计 B8：样例本来就会因 S9 / S11 报错，只断言退出码非 0 恒真；须见到 SD-48 那条专门报错
+            self.assertIn('SD-48 废弃标记残留', r.stdout)
+            path.write_text(text.replace('〔待补来源〕', '甲'))
+            self.assertNotIn('SD-48 废弃标记残留', subprocess.run(cmd, capture_output=True, text=True).stdout)
 
 
 if __name__ == '__main__':
