@@ -1026,6 +1026,19 @@ def main():
         errors.append('K-S22 第六章融合后的检查 %d 处：%s' % (len(s22), '、'.join(s22[:6])))
     if s22w:
         warns.append('K-S22 5.1 共有两型差异条列出的检查单第五章没有同名条目 %d 张（只在 QRH 的，逐张看）：%s' % (len(s22w), '、'.join(s22w)))
+    # S44 / K-S44（2026-12-07 用户：「一个一格表格里面要么只放灯的截图要么只放文字，不要既有文字又有灯的截图……没有很有利于排版就只用文字」，SD-301）：
+    # 表格格内有 <img> 又有可见文字（读屏用 <span class="sr"> 不算）即报；嵌套表的外层格不看
+    s44 = []
+    for f in files:
+        _t = open(f, encoding='utf-8').read()
+        for _m in re.finditer(r'<t([dh])\b[^>]*>(.*?)</t\1>', _t, flags=re.S):
+            _c = _m.group(2)
+            if '<img' not in _c or '<table' in _c:
+                continue
+            _v = re.sub(r'<[^>]+>', '', re.sub(r'<span class="sr">.*?</span>', '', _c, flags=re.S)).strip()
+            if _v:
+                s44.append('%s:%d「%s」' % (os.path.basename(f), _t.count('\n', 0, _m.start()) + 1, _v[:16]))
+    errors.extend('K-S44 表格一格里既有图又有文字（只放图或只放文字，现行规则 3.3）：' + x for x in s44)
     s39, s40, s41, s42 = numeric_hits
     errors.extend('K-S39 同一条目注 ≥ 5 行（并回表格行或合并标签，现行规则 3.5）：' + x for x in s39)
     warns.extend('K-S40 连续两张表之间没有表题或正文（现行规则 3.2）：' + x for x in s40)
