@@ -73,6 +73,9 @@ python3 "$TOOLKIT/check_struct.py" --repo "$ROOT" "${SD[@]}" --baseline "$ROOT/�
 ok "$(head -1 build/结构检查报告.md | sed "s/；句末.*//")；$(grep '^基线' build/结构检查报告.md)"
 if [ -d figures_src ]; then
   python3 figures_src/check_outkeys.py . >/dev/null || { python3 figures_src/check_outkeys.py . | tail -15; die "绘图脚本输出名核对未通过，已中止"; }
+  # 12-08：撤图核对——相对 HEAD 撤掉的图，图上数字 / 英文须全部进正文（脚本缺失即失败）
+  python3 figures_src/check_removed_figs.py . > build/撤图核对.log 2>&1 || { cat build/撤图核对.log | tail -20; die "撤图核对未通过（build/撤图核对.log），已中止"; }
+  ok "$(tail -1 build/撤图核对.log)"
   python3 figures_src/qrh/build_figs.py notes_src --check | tail -3 ; [ "${PIPESTATUS[0]}" = 0 ] || die "QRH 受管块与叠加层不一致（build_figs.py --check），已中止"
   PJ="$HOME/flight-repos/校对/_work/pages.jsonl"   # check_qrh_figs 的手册逐页全文索引（校对/_work/idx.py、pdf_index.py 生成）
   [ -f "$PJ" ] || die "QRH 旁注图逐字核对缺原文提取 $PJ（在 ~/flight-repos/校对/_work 用 idx.py / pdf_index.py 重建），已中止"
