@@ -880,28 +880,61 @@ def main():
     #   K-S23（错误）：第一章不得再出现「〈系统〉两型差异」节末条（防回加，用户 11-19「第一章节末重复的两型差异全部删掉」）
     s22, s22w, s23 = [], [], []
     if glob.glob(os.path.join(SRC, '6 *')): s22.append('notes_src 下还有第六章目录')
+    def _strip_comments(text):
+        text = re.sub(r'<!--.*?-->', lambda m: '\n' * m.group(0).count('\n'), text, flags=re.S)
+        return re.sub(r'<!--.*\Z', lambda m: '\n' * m.group(0).count('\n'), text, flags=re.S)
     ch5_titles = []
+    all_entries = {}
     for f in sorted(glob.glob(os.path.join(SRC, '[1-5] *', '*.md'))):
         _t = io.open(f, encoding='utf-8').read(); _b = os.path.basename(f)
+        _sec = _b.split(' ')[0]
+        _t_live = _strip_comments(_t)
         for _m in re.finditer(r'(?<![\d.])6\.[1-4] 第 \d+ 条|\[\[6\.[1-4] ', _t):
-            s22.append('%s 指向第六章：「%s」' % (_b.split(' ')[0], _m.group(0)))
+            s22.append('%s 指向第六章：「%s」' % (_sec, _m.group(0)))
+        for _em in re.finditer(r'(?ms)^### (\d+)\.[ 　]+([^\n]+)\n(.*?)(?=^### |\Z)', _t_live):
+            all_entries['%s %s' % (_sec, _em.group(1))] = (_em.group(2).strip(), _em.group(3))
         if _b.startswith('5.'):
-            ch5_titles += re.findall(r'(?m)^### \d+\. (.+)$', _t)
+            ch5_titles += re.findall(r'(?m)^### \d+\. (.+)$', _t_live)
             if '注：两型检查单差异——' in _t:
-                s22.append('%s 仍有旧式「注：两型检查单差异——」大段注（应改为表格）' % _b.split(' ')[0])
+                s22.append('%s 仍有旧式「注：两型检查单差异——」大段注（应改为表格）' % _sec)
         if _b.startswith('1.'):
             for _m in re.finditer(r'(?m)^### (\d+)\. (.*两型差异)\s*$', _t):
-                s23.append('%s 第 %s 条「%s」' % (_b.split(' ')[0], _m.group(1), _m.group(2)))
+                s23.append('%s 第 %s 条「%s」' % (_sec, _m.group(1), _m.group(2)))
     _p51 = glob.glob(os.path.join(SRC, '5 故障处置', '5.1 *.md'))
-    _t51 = io.open(_p51[0], encoding='utf-8').read() if _p51 else ''
+    _t51 = _strip_comments(io.open(_p51[0], encoding='utf-8').read()) if _p51 else ''
     _share = re.search(r'(?ms)^### \d+\. 多张检查单共有的两型差异\s*\n(.*?)(?=^### |\Z)', _t51)
     if not _share: s22.append('5.1 没有「多张检查单共有的两型差异」条')
     else:
         _ck = lambda x: re.sub(r'【[^】]*】|[（(][^）)]*[）)]|\s|[–—-]', '', x).upper()
         _have = {_ck(t) for t in ch5_titles} | {re.sub(r'[\s（）()【】–—-]', '', t).upper() for t in ch5_titles}
-        for _n in sorted(set(re.findall(r'《([^》]+)》', re.sub(r'<[^>]+>', '', _share.group(1))))):
+        _share_live = _share.group(1)
+        _linked = {}
+        for _am in re.finditer(r'<a\b[^>]*\bhref=["\']([^"\']+)["\'][^>]*>((?:(?!</?a\b).)*?)</a>', _share_live, flags=re.S | re.I):
+            _href, _inner = _am.group(1).strip(), re.sub(r'<[^>]+>', '', _am.group(2))
+            for _ln in re.findall(r'《([^》]+)》', _inner):
+                _linked.setdefault(_ln, []).append(_href)
+
+        def _s22_link_ok(name, href):
+            _hm = re.fullmatch(r'(\d+\.\d+)\s*第\s*(\d+)\s*条', href)
+            if not _hm:
+                return False
+            _ek = '%s %s' % (_hm.group(1), _hm.group(2))
+            if _ek not in all_entries:
+                return False
+            _etitle, _ebody = all_entries[_ek]
+            _kn, _tn = _ck(name), _ck(_etitle)
+            if not _kn:
+                return False
+            if _kn == _tn or (len(_kn) >= 2 and _kn in _tn):
+                return True
+            _cited = {_ck(c) for c in re.findall(r'《([^》]+)》', re.sub(r'<[^>]+>', '', _ebody))}
+            return _kn in _cited
+
+        for _n in sorted(set(re.findall(r'《([^》]+)》', re.sub(r'<[^>]+>', '', _share_live)))):
             if _ck(_n) not in _have and not any(_ck(_n) in h or h in _ck(_n) for h in _have if len(h) >= 2):
-                s22w.append(_n)
+                _hrefs = _linked.get(_n, [])
+                if not (_hrefs and all(_s22_link_ok(_n, h) for h in _hrefs)):
+                    s22w.append(_n)
     # 规则号 S24 S25。K-S24（第四轮 F0）：同一节内插图编号「图 x.y-N」须按出现顺序 1、2、3…（导图追加后忘了重编号会乱序）
     # K-S25（第四轮第一批）：正文不得有连续重复的中文标点「；；」「，，」「。。」（转换脚本拼接时最易产生）
     s24, s25 = [], []
