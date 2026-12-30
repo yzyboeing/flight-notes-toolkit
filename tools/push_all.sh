@@ -9,12 +9,15 @@
 #       --scan-only：只跑公开库包检查与泄漏扫描，不执行 git fetch / git push
 #
 # 公开仓库的规则（现行规则 硬约束「笔记正文绝不进公开仓库」）：
-#   · 真实推送前要求公开库工作区干净（含未跟踪且未忽略文件）、有上游分支且成功 fetch 远端
+#   · 真实推送前要求公开库工作区干净（含未跟踪且未忽略文件）、非游离 HEAD、有上游分支且成功 fetch 远端
 #   · 推之前先跑包检查（tools/check_package.py，同 GitHub CI），不过就停下
-#   · 再跑全范围泄漏扫描：待推提交（@{u}..TARGET）的每个新增/修改文件对象、文件路径、提交说明 + 工作区
-#   · 关键词表缺失或为空一律停下报告，不得当作通过
-#   · git grep / grep 报错（退出码非 0/1）或待推提交含未扫描二进制文件一律停下报告，不得当作通过
-#   · 有命中只报提交/位置与行号，不显示命中内容、不自动改写历史，固定推送已扫描的提交哈希
+#   · 再跑全范围逐对象/逐文件泄漏扫描（不依赖 git grep -I，不受 .gitattributes binary 跳过）：
+#       - 待推提交（@{u}..TARGET）的每个新增/修改/类型变更（AMT）对象、符号链接目标、文件路径与提交说明
+#       - 工作区全部受管与未跟踪非忽略文件及符号链接
+#   · 关键词表按与 check_package.py 相同口径解析（去首尾空白与行尾 \r、忽略 # 注释行，故关键词不得以 # 开头）；缺失或为空一律中止
+#   · 严格按 UTF-8 解码：含 NUL、非 UTF-8 编码、子模块（160000）、对象不可读或 grep 报错一律中止
+#   · 历史未改二进制文件不挡推送但显式列为「未扫描」
+#   · 有命中只报提交/对象短号/位置与纯数字行号，隐去敏感文件名，不回显任何正文、不自动改写历史，固定推送已扫描提交哈希
 set -uo pipefail
 RED=$'\033[31m'; GRN=$'\033[32m'; YEL=$'\033[33m'; DIM=$'\033[2m'; RST=$'\033[0m'
 ok(){ printf '%s✓%s %s\n' "$GRN" "$RST" "$*"; }
@@ -172,8 +175,10 @@ else
   UPAT="/$(printf 'Users')/|/$(printf 'home')/[a-z]|/$(printf 'sessions')/"
 
   if ! python3 - "$PUB" "$KW" "$UPAT" "$TARGET_SHA" "$UPSTREAM_SHA" "$SCAN_ONLY" <<'PY'
+import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -184,6 +189,8 @@ upat = sys.argv[3]
 target_sha = sys.argv[4]
 upstream_sha = sys.argv[5]
 scan_only = sys.argv[6] == "1"
+
+LINE_NUM_RE = re.compile(r"^(\d+):")
 
 
 def fail(msg):
@@ -199,12 +206,39 @@ def ok(msg):
     sys.stdout.write(f"\033[32m✓\033[0m {msg}\n")
 
 
+def choose_utf8_env():
+    env = dict(os.environ)
+    for loc in ("C.UTF-8", "en_US.UTF-8", "UTF-8"):
+        probe = subprocess.run(
+            ["grep", "-a", "-n", "-G", "-e", "a"],
+            input=b"a\n",
+            env={**env, "LC_ALL": loc, "LANG": loc},
+            capture_output=True,
+        )
+        if probe.returncode == 0 and b"invalid" not in probe.stderr.lower():
+            env["LC_ALL"] = loc
+            env["LANG"] = loc
+            return env
+    env["LC_ALL"] = "C.UTF-8"
+    env["LANG"] = "C.UTF-8"
+    return env
+
+
+GREP_ENV = choose_utf8_env()
+
 try:
-    raw_kw = kw_path.read_text(encoding="utf-8")
+    raw_kw = kw_path.read_bytes().decode("utf-8")
+except UnicodeDecodeError:
+    fail("泄漏扫描关键词表不是有效 UTF-8 编码，工具链**未推送**")
 except OSError as exc:
     fail(f"无法读取泄漏扫描关键词表（{exc.__class__.__name__}），工具链**未推送**")
 
-kw_lines = [line.strip() for line in raw_kw.splitlines() if line.strip() and not line.lstrip().startswith("#")]
+# 与 check_package.py 保持一致：去首尾空白与行尾 \r，忽略空行及 # 注释行（故关键词不得以 # 开头）
+kw_lines = []
+for raw_line in raw_kw.split("\n"):
+    cleaned = raw_line.rstrip("\r").strip()
+    if cleaned and not cleaned.startswith("#"):
+        kw_lines.append(cleaned)
 if not kw_lines:
     fail("泄漏扫描关键词表为空（无有效词条），工具链**未推送**")
 
@@ -215,34 +249,45 @@ def run_git(*args, text=True):
         capture_output=True,
         text=text,
         encoding="utf-8" if text else None,
-        errors="replace" if text else None,
+        errors="strict" if text else None,
     )
 
 
-def grep_text(content, pattern_args, label):
+def grep_lines(text_str, pattern_args, label):
+    # 规范化行尾（含孤立 \r）后以 \n 逐行解析，绝不回显正文，也避免 splitlines() 拆分孤立 \r 造成内容泄漏
+    normalized = text_str.replace("\r\n", "\n").replace("\r", "\n")
+    if normalized and not normalized.endswith("\n"):
+        normalized += "\n"
     r = subprocess.run(
-        ["grep", "-n", *pattern_args],
-        input=content,
+        ["grep", "-a", "-n", *pattern_args],
+        input=normalized.encode("utf-8"),
+        env=GREP_ENV,
         capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
     )
     if r.returncode == 0:
-        lines = []
-        for line in r.stdout.splitlines():
-            lineno = line.split(":", 1)[0]
-            lines.append(lineno)
-        return lines
+        out = r.stdout.decode("utf-8", errors="replace")
+        nums = []
+        for row in out.split("\n"):
+            if not row:
+                continue
+            m = LINE_NUM_RE.match(row)
+            if m:
+                nums.append(m.group(1))
+        # 退出码为 0（确认命中）即使解析不出行号也必须按命中阻断
+        return nums if nums else ["?"]
     if r.returncode == 1:
         return []
     fail(f"泄漏扫描执行失败（{label} grep 退出码 {r.returncode}），工具链**未推送**")
 
 
-def parse_diff_tree_am(rev):
-    r = run_git("diff-tree", "--root", "-r", "--no-commit-id", "-m", "--no-renames", "--diff-filter=AM", "--raw", "-z", rev, text=False)
+def parse_diff_tree_amt(rev):
+    r = run_git(
+        "diff-tree", "--root", "-r", "--no-commit-id", "-m",
+        "--no-renames", "--diff-filter=AMT", "--raw", "-z", rev,
+        text=False,
+    )
     if r.returncode != 0:
-        fail(f"无法读取提交 {rev[:7]} 的变更文件列表（git diff-tree 退出码 {r.returncode}），工具链**未推送**")
+        fail(f"无法读取提交 {rev[:7]} 的变更对象（git diff-tree 退出码 {r.returncode}），工具链**未推送**")
     tokens = r.stdout.split(b"\x00")
     entries = []
     seen = set()
@@ -253,27 +298,28 @@ def parse_diff_tree_am(rev):
         i += 2
         if not meta_b:
             continue
-        meta = meta_b.decode("utf-8", errors="replace").lstrip(":")
+        meta = meta_b.decode("ascii", errors="replace").lstrip(":")
         parts = meta.split()
         if len(parts) < 5:
             continue
         new_mode, new_sha = parts[1], parts[3]
-        if new_mode == "160000":
-            continue
-        path = path_b.decode("utf-8", errors="replace")
-        key = (new_sha, path)
+        try:
+            path = path_b.decode("utf-8")
+        except UnicodeDecodeError:
+            path = None
+        key = (new_mode, new_sha, path_b)
         if key not in seen:
             seen.add(key)
-            entries.append((new_mode, new_sha, path))
+            entries.append((new_mode, new_sha, path, path_b))
     return entries
 
 
-def parse_porcelain_paths():
+def parse_dirty_paths():
     r = run_git("status", "--porcelain", "--untracked-files=all", "-z", text=False)
     if r.returncode != 0:
-        fail(f"无法读取工作区文件列表（git status 退出码 {r.returncode}），工具链**未推送**")
+        fail(f"无法读取工作区状态（git status 退出码 {r.returncode}），工具链**未推送**")
     tokens = r.stdout.split(b"\x00")
-    paths = []
+    dirty = set()
     i = 0
     while i < len(tokens):
         rec = tokens[i]
@@ -281,12 +327,37 @@ def parse_porcelain_paths():
         if len(rec) < 4:
             continue
         status = rec[:2].decode("ascii", errors="replace")
-        path = rec[3:].decode("utf-8", errors="replace")
+        path_b = rec[3:]
         if status[0] in ("R", "C") and i < len(tokens):
             i += 1
-        if "D" not in status:
-            paths.append(path)
-    return sorted(set(paths))
+        dirty.add(path_b)
+    return dirty
+
+
+def list_worktree_entries():
+    # 受管条目（含 mode 与 sha，以便识别子模块 160000）+ 未跟踪非忽略文件
+    stage = run_git("ls-files", "--stage", "-z", text=False)
+    if stage.returncode != 0:
+        fail(f"无法读取受管文件清单（git ls-files 退出码 {stage.returncode}），工具链**未推送**")
+    staged_modes = {}
+    staged_shas = {}
+    for rec in stage.stdout.split(b"\x00"):
+        if not rec or b"\t" not in rec:
+            continue
+        meta_b, path_b = rec.split(b"\t", 1)
+        parts = meta_b.decode("ascii", errors="replace").split()
+        if len(parts) >= 2:
+            staged_modes[path_b] = parts[0]
+            staged_shas[path_b] = parts[1]
+
+    others = run_git("ls-files", "--others", "--exclude-standard", "-z", text=False)
+    if others.returncode != 0:
+        fail(f"无法读取未跟踪文件清单（git ls-files 退出码 {others.returncode}），工具链**未推送**")
+    all_paths = set(staged_modes.keys())
+    for rec in others.stdout.split(b"\x00"):
+        if rec:
+            all_paths.add(rec)
+    return sorted(all_paths), staged_modes, staged_shas
 
 
 with tempfile.TemporaryDirectory(prefix="b737-leakscan-") as td:
@@ -300,117 +371,179 @@ with tempfile.TemporaryDirectory(prefix="b737-leakscan-") as td:
     rev_res = run_git(*rev_args)
     if rev_res.returncode != 0:
         fail(f"无法列出待扫描提交（git rev-list 退出码 {rev_res.returncode}），工具链**未推送**")
-    commits = [c.strip() for c in rev_res.stdout.splitlines() if c.strip()]
+    commits = [c.strip() for c in rev_res.stdout.split("\n") if c.strip()]
 
-    scope_desc = f"待推提交 {len(commits)} 条（{upstream_sha[:7]}..{target_sha[:7]}）及工作区" if upstream_sha else f"本地提交 {len(commits)} 条及工作区"
+    scope_desc = (
+        f"待推提交 {len(commits)} 条（{upstream_sha[:7]}..{target_sha[:7]}）及工作区"
+        if upstream_sha
+        else f"本地提交 {len(commits)} 条及工作区"
+    )
     info(f"泄漏扫描（{scope_desc}，关键词表 {kw_path}，{len(kw_lines)} 条有效规则）")
 
     hits = []
-    unscanned_binaries = []
+    unscannable = []
+    historical_binaries = []
+    path_sens_cache = {}
 
-    def path_is_sensitive(path_str):
-        if grep_text(path_str + "\n", ["-f", str(clean_kw)], "文件路径关键词"):
-            return True
-        if grep_text(path_str + "\n", ["-E", upat], "文件路径绝对路径"):
-            return True
-        return False
+    def is_path_sensitive(path_str):
+        if path_str in path_sens_cache:
+            return path_sens_cache[path_str]
+        sens = bool(
+            grep_lines(path_str, ["-G", "-f", str(clean_kw)], "文件路径关键词")
+            or grep_lines(path_str, ["-E", upat], "文件路径绝对路径")
+        )
+        path_sens_cache[path_str] = sens
+        return sens
 
+    def safe_path_label(path_str, obj_short):
+        if path_str is None:
+            return f"<非UTF-8路径:{obj_short}>"
+        if is_path_sensitive(path_str):
+            return f"<文件名已隐去:{obj_short}>"
+        return path_str
+
+    def scan_utf8_text(text_str, prefix, path_str, obj_short, is_changelog=False):
+        label = safe_path_label(path_str, obj_short)
+        if not is_changelog:
+            for ln in grep_lines(text_str, ["-G", "-f", str(clean_kw)], f"{prefix} 关键词"):
+                hits.append(f"{prefix}:{label}:{ln}")
+        for ln in grep_lines(text_str, ["-E", upat], f"{prefix} 路径"):
+            hits.append(f"{prefix}:{label}:{ln}")
+
+    # ---------- 1) 逐提交扫描：提交说明 + 新增/修改/类型变更对象（含符号链接） ----------
     for rev in commits:
         short = rev[:7]
-        msg_res = run_git("log", "-1", "--format=%B", rev)
+        msg_res = run_git("log", "-1", "--format=%B", rev, text=False)
         if msg_res.returncode != 0:
             fail(f"无法读取提交说明 {short}（退出码 {msg_res.returncode}），工具链**未推送**")
-        msg = msg_res.stdout
-        for ln in grep_text(msg, ["-f", str(clean_kw)], f"提交说明 {short} 关键词"):
-            hits.append(f"{short}:<提交说明>:{ln}")
-        for ln in grep_text(msg, ["-E", upat], f"提交说明 {short} 路径"):
-            hits.append(f"{short}:<提交说明>:{ln}")
+        try:
+            msg = msg_res.stdout.decode("utf-8")
+        except UnicodeDecodeError:
+            unscannable.append(f"{short}:<提交说明>（非 UTF-8 编码，无法扫描）")
+        else:
+            for ln in grep_lines(msg, ["-G", "-f", str(clean_kw)], f"提交说明 {short} 关键词"):
+                hits.append(f"{short}:<提交说明>:{ln}")
+            for ln in grep_lines(msg, ["-E", upat], f"提交说明 {short} 路径"):
+                hits.append(f"{short}:<提交说明>:{ln}")
 
-        entries = parse_diff_tree_am(rev)
-        text_paths_all = []
-        text_paths_kw = []
-        sensitive_paths = set()
+        for new_mode, new_sha, path, path_b in parse_diff_tree_amt(rev):
+            obj_short = new_sha[:7]
+            if path is None:
+                unscannable.append(f"{short}:<非UTF-8路径:{obj_short}>（路径编码无法扫描）")
+            elif is_path_sensitive(path):
+                hits.append(f"{short}:<文件路径命中，文件名已隐去:{obj_short}>")
 
-        for _, blob_sha, path in entries:
-            if path_is_sensitive(path):
-                sensitive_paths.add(path)
-                hits.append(f"{short}:<文件路径命中，文件名已隐去> (object {blob_sha[:7]})")
-            blob = run_git("cat-file", "blob", blob_sha, text=False)
+            if new_mode == "160000":
+                unscannable.append(f"{short}:{safe_path_label(path, obj_short)}（子模块未扫描）")
+                continue
+
+            blob = run_git("cat-file", "blob", new_sha, text=False)
             if blob.returncode != 0:
-                fail(f"无法读取对象 {short}:{blob_sha[:7]}（退出码 {blob.returncode}），工具链**未推送**")
-            if b"\x00" in blob.stdout:
-                shown = "<文件名已隐去>" if path in sensitive_paths else path
-                unscanned_binaries.append(f"{short}:{shown}")
+                fail(f"无法读取对象 {short}:{obj_short}（退出码 {blob.returncode}），工具链**未推送**")
+            raw = blob.stdout
+            if b"\x00" in raw:
+                unscannable.append(f"{short}:{safe_path_label(path, obj_short)}（二进制文件未扫描）")
+                continue
+            try:
+                content = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                unscannable.append(f"{short}:{safe_path_label(path, obj_short)}（非 UTF-8 编码，无法扫描）")
+                continue
+
+            scan_utf8_text(
+                content,
+                short,
+                path,
+                obj_short,
+                is_changelog=(path == "CHANGELOG.md" and new_mode != "120000"),
+            )
+
+    # ---------- 2) 工作区统一逐文件扫描（不受 .gitattributes binary 影响，含符号链接目标） ----------
+    dirty_paths = parse_dirty_paths()
+    all_wt_paths, staged_modes, staged_shas = list_worktree_entries()
+
+    for path_b in all_wt_paths:
+        is_dirty = path_b in dirty_paths
+        try:
+            path = path_b.decode("utf-8")
+        except UnicodeDecodeError:
+            path = None
+        obj_short = (staged_shas.get(path_b) or hashlib.sha256(path_b).hexdigest())[:7]
+
+        if path is None:
+            unscannable.append(f"worktree:<非UTF-8路径:{obj_short}>（路径编码无法扫描）")
+            continue
+
+        if is_path_sensitive(path):
+            hits.append(f"worktree:<文件路径命中，文件名已隐去:{obj_short}>")
+
+        if staged_modes.get(path_b) == "160000":
+            unscannable.append(f"worktree:{safe_path_label(path, obj_short)}（子模块未扫描）")
+            continue
+
+        fp = pub / path
+        if os.path.islink(fp):
+            try:
+                link_b = os.fsencode(os.readlink(fp))
+            except OSError as exc:
+                fail(f"无法读取工作区符号链接（对象 {obj_short}，{exc.__class__.__name__}），工具链**未推送**")
+            if b"\x00" in link_b:
+                unscannable.append(f"worktree:{safe_path_label(path, obj_short)}（符号链接含 NUL，无法扫描）")
+                continue
+            try:
+                link_text = link_b.decode("utf-8")
+            except UnicodeDecodeError:
+                unscannable.append(f"worktree:{safe_path_label(path, obj_short)}（符号链接非 UTF-8，无法扫描）")
+                continue
+            scan_utf8_text(link_text, "worktree", path, obj_short, is_changelog=False)
+            continue
+
+        if not fp.exists():
+            # 工作区已删除文件：真实推送前已因脏树中止；--scan-only 跳过读取不崩溃
+            continue
+
+        if fp.is_dir():
+            unscannable.append(f"worktree:{safe_path_label(path, obj_short)}（目录/子模块未扫描）")
+            continue
+
+        try:
+            raw = fp.read_bytes()
+        except OSError as exc:
+            fail(f"无法读取工作区文件（对象 {obj_short}，{exc.__class__.__name__}），工具链**未推送**")
+
+        if b"\x00" in raw:
+            if is_dirty:
+                unscannable.append(f"worktree:{safe_path_label(path, obj_short)}（二进制文件未扫描）")
             else:
-                text_paths_all.append(path)
-                if path != "CHANGELOG.md":
-                    text_paths_kw.append(path)
+                historical_binaries.append(f"worktree:{safe_path_label(path, obj_short)}")
+            continue
 
-        if text_paths_kw:
-            r = run_git("grep", "--basic-regexp", "-nIf", str(clean_kw), rev, "--", *text_paths_kw)
-            if r.returncode == 0:
-                for line in r.stdout.splitlines():
-                    parts = line.split(":", 3)
-                    if len(parts) >= 3:
-                        p_show = "<文件名已隐去>" if parts[1] in sensitive_paths else parts[1]
-                        hits.append(f"{short}:{p_show}:{parts[2]}")
-            elif r.returncode != 1:
-                fail(f"泄漏扫描执行失败（提交 {short} 关键词 git grep 退出码 {r.returncode}），工具链**未推送**")
+        try:
+            content = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            if is_dirty:
+                unscannable.append(f"worktree:{safe_path_label(path, obj_short)}（非 UTF-8 编码，无法扫描）")
+            else:
+                historical_binaries.append(f"worktree:{safe_path_label(path, obj_short)}（历史非 UTF-8）")
+            continue
 
-        if text_paths_all:
-            r = run_git("grep", "-nIE", upat, rev, "--", *text_paths_all)
-            if r.returncode == 0:
-                for line in r.stdout.splitlines():
-                    parts = line.split(":", 3)
-                    if len(parts) >= 3:
-                        p_show = "<文件名已隐去>" if parts[1] in sensitive_paths else parts[1]
-                        hits.append(f"{short}:{p_show}:{parts[2]}")
-            elif r.returncode != 1:
-                fail(f"泄漏扫描执行失败（提交 {short} 路径 git grep 退出码 {r.returncode}），工具链**未推送**")
+        scan_utf8_text(
+            content,
+            "worktree",
+            path,
+            obj_short,
+            is_changelog=(path == "CHANGELOG.md"),
+        )
 
-    # 工作区兜底扫描（--scan-only 必检未提交改动与未跟踪文件；真实推送时工作区已验干净）
-    wt_sensitive = set()
-    if scan_only:
-        for rel in parse_porcelain_paths():
-            if path_is_sensitive(rel):
-                wt_sensitive.add(rel)
-                hits.append("worktree:<文件路径命中，文件名已隐去>")
-            fp = pub / rel
-            if fp.is_file() and not fp.is_symlink():
-                try:
-                    raw = fp.read_bytes()
-                except OSError as exc:
-                    fail(f"无法读取工作区文件（{exc.__class__.__name__}），工具链**未推送**")
-                if b"\x00" in raw:
-                    shown = "<文件名已隐去>" if rel in wt_sensitive else rel
-                    unscanned_binaries.append(f"worktree:{shown}")
+    if historical_binaries:
+        info("历史未改二进制文件未扫描（放行）：" + "、".join(sorted(set(historical_binaries))))
 
-    wt_kw = run_git("grep", "--basic-regexp", "--untracked", "-nIf", str(clean_kw))
-    if wt_kw.returncode == 0:
-        for line in wt_kw.stdout.splitlines():
-            parts = line.split(":", 2)
-            if len(parts) >= 2 and parts[0] != "CHANGELOG.md":
-                p_show = "<文件名已隐去>" if parts[0] in wt_sensitive else parts[0]
-                hits.append(f"worktree:{p_show}:{parts[1]}")
-    elif wt_kw.returncode != 1:
-        fail(f"泄漏扫描执行失败（工作区关键词 git grep 退出码 {wt_kw.returncode}），工具链**未推送**")
-
-    wt_path = run_git("grep", "--untracked", "-nIE", upat)
-    if wt_path.returncode == 0:
-        for line in wt_path.stdout.splitlines():
-            parts = line.split(":", 2)
-            if len(parts) >= 2:
-                p_show = "<文件名已隐去>" if parts[0] in wt_sensitive else parts[0]
-                hits.append(f"worktree:{p_show}:{parts[1]}")
-    elif wt_path.returncode != 1:
-        fail(f"泄漏扫描执行失败（工作区路径 git grep 退出码 {wt_path.returncode}），工具链**未推送**")
-
-    if unscanned_binaries:
-        sys.stdout.write("\033[31m✗\033[0m 待扫描范围含未扫描二进制文件，不能算作已通过，工具链**未推送**：\n")
-        for item in sorted(set(unscanned_binaries)):
+    if unscannable:
+        sys.stdout.write("\033[31m✗\033[0m 待扫描范围含无法扫描或未扫描对象，不能算作已通过，工具链**未推送**：\n")
+        for item in sorted(set(unscannable)):
             sys.stdout.write(f"    {item}\n")
         if hits:
-            sys.stdout.write("\033[31m✗\033[0m 同时存在泄漏命中（只列位置与行号，不显示内容）：\n")
+            sys.stdout.write("\033[31m✗\033[0m 同时存在泄漏命中（只列提交/位置与行号，不显示内容；不自动改写历史）：\n")
             for item in sorted(set(hits)):
                 sys.stdout.write(f"    {item}\n")
         sys.exit(1)
@@ -429,7 +562,7 @@ PY
   [ "$SCAN_ONLY" -eq 0 ] && NEED_PUB_PUSH=1
 fi
 
-# ---------- 2. 实际推送（均固定推送已校验提交哈希） ----------
+# ---------- 2. 实际推送（均固定推送已校验提交哈希，无强推） ----------
 if [ "$SCAN_ONLY" -eq 0 ]; then
   push_private_notes "$ROOT" "笔记库（私有）"
   if [ "$NEED_PUB_PUSH" -eq 1 ]; then

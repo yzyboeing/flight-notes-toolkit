@@ -106,21 +106,29 @@ class PushAllScanGuardsTests(unittest.TestCase):
         res = self._run_scan()
         self.assertNotEqual(res.returncode, 0)
         self.assertIn('sample.txt:1', res.stdout)
+        self.assertNotIn(leaked, res.stdout + res.stderr)
 
-    def test_git_grep_error_is_not_swallowed(self):
-        # 无效正则使 grep / git grep 返回非 0/1 退出码，必须拦截而不是静默放行
+    def test_grep_error_blocks_real_push_and_scan_only(self):
+        _, _, pub_bare, pub_br = self._init_notes_and_remotes()
+        pub_before = self._git_out('rev-parse', pub_br, repo=pub_bare)
+        (self.pub / 'sample.txt').write_text('clean v2\n', encoding='utf-8')
+        self._git('add', 'sample.txt')
+        self._git('commit', '-qm', 'clean v2')
+        # 无效正则使 grep 返回退出码 2，必须拦截且远端引用不变
         (self.notes / '.leakscan-keywords').write_text('[unclosed-regex\n', encoding='utf-8')
-        res = self._run_scan()
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn('泄漏扫描执行失败', res.stdout + res.stderr)
-        self.assertNotIn('泄漏扫描无命中', res.stdout)
+        for args in (['--scan-only', str(self.notes)], [str(self.notes)]):
+            res = self._run_push_all(*args)
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn('泄漏扫描执行失败', res.stdout + res.stderr)
+            self.assertNotIn('泄漏扫描无命中', res.stdout)
+            self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
 
     def test_missing_or_empty_keywords_file_blocks(self):
         res = self._run_scan()
         self.assertNotEqual(res.returncode, 0)
         self.assertIn('找不到泄漏扫描关键词表', res.stdout + res.stderr)
 
-        (self.notes / '.leakscan-keywords').write_text('   \n# only comment\n', encoding='utf-8')
+        (self.notes / '.leakscan-keywords').write_text('   \r\n# only comment\r\n', encoding='utf-8')
         res_empty = self._run_scan()
         self.assertNotEqual(res_empty.returncode, 0)
         self.assertIn('关键词表为空', res_empty.stdout + res_empty.stderr)
@@ -191,52 +199,152 @@ class PushAllScanGuardsTests(unittest.TestCase):
         self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
         self.assertEqual(self._git_out('rev-parse', notes_br, repo=notes_bare), notes_before)
 
-    def test_real_push_blocks_commit_message_and_filename_leaks(self):
+    def test_real_push_blocks_commit_msg_filename_and_both_without_echo(self):
         _, _, pub_bare, pub_br = self._init_notes_and_remotes()
         pub_before = self._git_out('rev-parse', pub_br, repo=pub_bare)
         secret = 'MSG_SECRET_ALPHA_882'
         (self.notes / '.leakscan-keywords').write_text(secret + '\n', encoding='utf-8')
 
+        # 1) 提交说明含敏感词
         (self.pub / 'sample.txt').write_text('clean body\n', encoding='utf-8')
         self._git('add', 'sample.txt')
         self._git('commit', '-qm', f'fix note {secret}')
         bad_short = self._git_out('rev-parse', '--short=7', 'HEAD')
-
         res = self._run_push_all(str(self.notes))
         self.assertNotEqual(res.returncode, 0)
         self.assertIn(f'{bad_short}:<提交说明>:1', res.stdout)
         self.assertNotIn(secret, res.stdout + res.stderr)
         self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
 
-        # 文件名含敏感词亦拦截且不回显文件名中的敏感词
+        # 2) 已提交文件的文件名和正文同时含敏感词：提交扫描与工作区扫描均不得回显敏感词
         self._git('reset', '--hard', '-q', 'HEAD~1')
         fname = f'{secret}_doc.txt'
-        (self.pub / fname).write_text('clean body only\n', encoding='utf-8')
+        (self.pub / fname).write_text(f'body also has {secret}\n', encoding='utf-8')
         self._git('add', fname)
         self._git('commit', '-qm', 'clean msg')
-        res_fn = self._run_push_all(str(self.notes))
-        self.assertNotEqual(res_fn.returncode, 0)
-        self.assertIn('文件路径命中', res_fn.stdout)
-        self.assertNotIn(secret, res_fn.stdout + res_fn.stderr)
+        res_both = self._run_push_all(str(self.notes))
+        self.assertNotEqual(res_both.returncode, 0)
+        self.assertIn('文件名已隐去', res_both.stdout)
+        self.assertNotIn(secret, res_both.stdout + res_both.stderr)
         self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
 
-    def test_real_push_blocks_unscanned_binary_file(self):
+    def test_real_push_blocks_lone_cr_without_echoing_secret(self):
+        _, _, pub_bare, pub_br = self._init_notes_and_remotes()
+        pub_before = self._git_out('rev-parse', pub_br, repo=pub_bare)
+        secret = 'CR_SECRET_VALUE_909'
+        (self.notes / '.leakscan-keywords').write_text(secret + '\n', encoding='utf-8')
+
+        (self.pub / 'cr.txt').write_bytes(f'ok\nhit {secret}\rnext {secret}: leaked\n'.encode('utf-8'))
+        self._git('add', 'cr.txt')
+        self._git('commit', '-qm', 'add cr file')
+
+        res = self._run_push_all(str(self.notes))
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('cr.txt:', res.stdout)
+        self.assertNotIn(secret, res.stdout + res.stderr)
+        self.assertNotIn('leaked', res.stdout + res.stderr)
+        self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
+
+    def test_real_push_blocks_gitattributes_binary_marked_text(self):
+        _, _, pub_bare, pub_br = self._init_notes_and_remotes()
+        pub_before = self._git_out('rev-parse', pub_br, repo=pub_bare)
+        secret = 'ATTR_BINARY_SECRET_551'
+        (self.notes / '.leakscan-keywords').write_text(secret + '\n', encoding='utf-8')
+
+        (self.pub / '.gitattributes').write_text('*.txt binary\n', encoding='utf-8')
+        (self.pub / 'masked.txt').write_text(f'plain text {secret}\n', encoding='utf-8')
+        self._git('add', '.gitattributes', 'masked.txt')
+        self._git('commit', '-qm', 'mark txt binary')
+        bad_short = self._git_out('rev-parse', '--short=7', 'HEAD')
+
+        res = self._run_push_all(str(self.notes))
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn(f'{bad_short}:masked.txt:1', res.stdout)
+        self.assertNotIn(secret, res.stdout + res.stderr)
+        self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
+
+    def test_real_push_blocks_symlink_and_typechange_to_local_path(self):
         _, _, pub_bare, pub_br = self._init_notes_and_remotes()
         pub_before = self._git_out('rev-parse', pub_br, repo=pub_bare)
         (self.notes / '.leakscan-keywords').write_text('FICTIONAL_PRIVATE_WORD\n', encoding='utf-8')
+        leaked_target = '/' + 'Users' + '/alice/private_doc'
 
+        # 1) 新增指向本机路径的符号链接
+        os.symlink(leaked_target, self.pub / 'bad_link')
+        self._git('add', 'bad_link')
+        self._git('commit', '-qm', 'add symlink')
+        res_link = self._run_push_all(str(self.notes))
+        self.assertNotEqual(res_link.returncode, 0)
+        self.assertIn('bad_link:1', res_link.stdout)
+        self.assertNotIn(leaked_target, res_link.stdout + res_link.stderr)
+        self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
+
+        # 2) 普通文件改成符号链接（diff-filter=T）
+        self._git('reset', '--hard', '-q', 'HEAD~1')
+        (self.pub / 'sample.txt').unlink()
+        os.symlink(leaked_target, self.pub / 'sample.txt')
+        self._git('add', 'sample.txt')
+        self._git('commit', '-qm', 'typechange file to symlink')
+        tc_short = self._git_out('rev-parse', '--short=7', 'HEAD')
+        res_tc = self._run_push_all(str(self.notes))
+        self.assertNotEqual(res_tc.returncode, 0)
+        self.assertIn(f'{tc_short}:sample.txt:1', res_tc.stdout)
+        self.assertNotIn(leaked_target, res_tc.stdout + res_tc.stderr)
+        self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
+
+    def test_real_push_blocks_binary_and_gbk_non_utf8_files(self):
+        _, _, pub_bare, pub_br = self._init_notes_and_remotes()
+        pub_before = self._git_out('rev-parse', pub_br, repo=pub_bare)
+        (self.notes / '.leakscan-keywords').write_text('秘密词条\n', encoding='utf-8')
+
+        # 1) 含 NUL 的二进制文件
         (self.pub / 'payload.bin').write_bytes(b'\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR')
         self._git('add', 'payload.bin')
         self._git('commit', '-qm', 'add binary')
         bin_short = self._git_out('rev-parse', '--short=7', 'HEAD')
+        res_bin = self._run_push_all(str(self.notes))
+        self.assertNotEqual(res_bin.returncode, 0)
+        self.assertIn('二进制文件未扫描', res_bin.stdout)
+        self.assertIn(f'{bin_short}:payload.bin', res_bin.stdout)
+        self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
+
+        # 2) GBK 编码文件（无 NUL，但非 UTF-8）必须阻断，不得 replace 乱码后漏过
+        self._git('reset', '--hard', '-q', 'HEAD~1')
+        (self.pub / 'gbk.txt').write_bytes('包含秘密词条的中文文本\n'.encode('gbk'))
+        self._git('add', 'gbk.txt')
+        self._git('commit', '-qm', 'add gbk')
+        gbk_short = self._git_out('rev-parse', '--short=7', 'HEAD')
+        res_gbk = self._run_push_all(str(self.notes))
+        self.assertNotEqual(res_gbk.returncode, 0)
+        self.assertIn('非 UTF-8 编码', res_gbk.stdout)
+        self.assertIn(f'{gbk_short}:gbk.txt', res_gbk.stdout)
+        self.assertNotIn('秘密词条', res_gbk.stdout + res_gbk.stderr)
+        self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
+
+    def test_real_push_blocks_leak_inside_merge_commit_branch(self):
+        _, _, pub_bare, pub_br = self._init_notes_and_remotes()
+        pub_before = self._git_out('rev-parse', pub_br, repo=pub_bare)
+        secret = 'MERGE_SIDE_SECRET_412'
+        (self.notes / '.leakscan-keywords').write_text(secret + '\n', encoding='utf-8')
+
+        self._git('checkout', '-qb', 'side')
+        (self.pub / 'side.txt').write_text(f'leak {secret}\n', encoding='utf-8')
+        self._git('add', 'side.txt')
+        self._git('commit', '-qm', 'side leak')
+        side_short = self._git_out('rev-parse', '--short=7', 'HEAD')
+        (self.pub / 'side.txt').unlink()
+        self._git('rm', '-q', 'side.txt')
+        self._git('commit', '-qm', 'side cleanup')
+        self._git('checkout', '-q', pub_br)
+        self._git('merge', '--no-ff', '-qm', 'merge side', 'side')
 
         res = self._run_push_all(str(self.notes))
         self.assertNotEqual(res.returncode, 0)
-        self.assertIn('未扫描二进制文件', res.stdout)
-        self.assertIn(f'{bin_short}:payload.bin', res.stdout)
+        self.assertIn(f'{side_short}:side.txt:1', res.stdout)
+        self.assertNotIn(secret, res.stdout + res.stderr)
         self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
 
-    def test_real_push_blocks_dirty_tree_while_scan_only_warns(self):
+    def test_real_push_blocks_dirty_tree_and_scan_only_handles_deleted_file(self):
         _, _, pub_bare, pub_br = self._init_notes_and_remotes()
         pub_before = self._git_out('rev-parse', pub_br, repo=pub_bare)
         (self.notes / '.leakscan-keywords').write_text('FICTIONAL_PRIVATE_WORD\n', encoding='utf-8')
@@ -256,23 +364,52 @@ class PushAllScanGuardsTests(unittest.TestCase):
         self.assertIn('工作区不干净', res_scan.stdout)
         self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
 
-        # 2) 已跟踪文件的未提交修改
+        # 2) 工作区已删除文件：真实推送中止，--scan-only 标脏但不崩溃
         (self.pub / 'untracked_scratch.txt').unlink()
-        (self.pub / 'sample.txt').write_text('dirty tracked edit\n', encoding='utf-8')
-        res_push2 = self._run_push_all(str(self.notes))
-        self.assertNotEqual(res_push2.returncode, 0)
-        self.assertIn('工作区不干净', res_push2.stdout)
+        (self.pub / 'sample.txt').unlink()
+        res_del_push = self._run_push_all(str(self.notes))
+        self.assertNotEqual(res_del_push.returncode, 0)
+        self.assertIn('工作区不干净', res_del_push.stdout)
         self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
 
-    def test_real_push_blocks_missing_upstream_broken_remote_and_missing_keywords(self):
+        res_del_scan = self._run_push_all('--scan-only', str(self.notes))
+        self.assertEqual(res_del_scan.returncode, 0, res_del_scan.stdout + res_del_scan.stderr)
+        self.assertIn('工作区不干净', res_del_scan.stdout)
+
+    def test_real_push_blocks_missing_upstream_detached_behind_fetch_fail_and_kw(self):
         (self.notes / '.leakscan-keywords').write_text('FICTIONAL_PRIVATE_WORD\n', encoding='utf-8')
         # 1) 无上游分支
         res_no_up = self._run_push_all(str(self.notes))
         self.assertNotEqual(res_no_up.returncode, 0)
         self.assertIn('未设置上游跟踪分支', res_no_up.stdout)
 
-        # 2) 建好远端后删掉裸远端模拟 fetch 失败
+        # 2) 游离 HEAD
         _, _, pub_bare, pub_br = self._init_notes_and_remotes()
+        pub_before = self._git_out('rev-parse', pub_br, repo=pub_bare)
+        self._git('checkout', '--detach', '-q', 'HEAD')
+        res_det = self._run_push_all(str(self.notes))
+        self.assertNotEqual(res_det.returncode, 0)
+        self.assertIn('游离 HEAD', res_det.stdout)
+        self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
+        self._git('checkout', '-q', pub_br)
+
+        # 3) 远端领先（落后上游）
+        other = self.base / 'other_clone'
+        subprocess.run(['git', 'clone', '-q', str(pub_bare), str(other)], check=True)
+        self._git('config', 'user.name', 'Other', repo=other)
+        self._git('config', 'user.email', 'other@example.invalid', repo=other)
+        (other / 'sample.txt').write_text('remote ahead\n', encoding='utf-8')
+        self._git('add', 'sample.txt', repo=other)
+        self._git('commit', '-qm', 'remote ahead', repo=other)
+        self._git('push', '-q', 'origin', pub_br, repo=other)
+        remote_head = self._git_out('rev-parse', pub_br, repo=pub_bare)
+        res_behind = self._run_push_all(str(self.notes))
+        self.assertNotEqual(res_behind.returncode, 0)
+        self.assertIn('落后上游', res_behind.stdout)
+        self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), remote_head)
+
+        # 4) 远端不可达导致 fetch 失败
+        self._git('pull', '--ff-only', '-q', 'origin', pub_br)
         (self.pub / 'sample.txt').write_text('clean v2\n', encoding='utf-8')
         self._git('add', 'sample.txt')
         self._git('commit', '-qm', 'clean v2')
@@ -281,7 +418,7 @@ class PushAllScanGuardsTests(unittest.TestCase):
         self.assertNotEqual(res_fetch_fail.returncode, 0)
         self.assertIn('获取工具链远端', res_fetch_fail.stdout)
 
-        # 3) 恢复远端，测试缺关键词表中止且远端引用不变
+        # 5) 恢复远端，测试缺/空关键词表中止且远端引用不变
         subprocess.run(['git', 'init', '--bare', '-q', str(pub_bare)], check=True)
         self._git('push', '-q', 'origin', f'HEAD~1:refs/heads/{pub_br}')
         pub_before = self._git_out('rev-parse', pub_br, repo=pub_bare)
@@ -291,8 +428,7 @@ class PushAllScanGuardsTests(unittest.TestCase):
         self.assertIn('找不到泄漏扫描关键词表', res_no_kw.stdout)
         self.assertEqual(self._git_out('rev-parse', pub_br, repo=pub_bare), pub_before)
 
-        # 4) 空关键词表亦中止且远端引用不变
-        (self.notes / '.leakscan-keywords').write_text('\n# comment only\n', encoding='utf-8')
+        (self.notes / '.leakscan-keywords').write_text('\r\n# comment only\r\n', encoding='utf-8')
         res_empty_kw = self._run_push_all(str(self.notes))
         self.assertNotEqual(res_empty_kw.returncode, 0)
         self.assertIn('关键词表为空', res_empty_kw.stdout)
