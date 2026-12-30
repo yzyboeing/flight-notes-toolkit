@@ -143,6 +143,9 @@ def check_numbered(name, body):
     dup = {x for x in titles if titles.count(x) > 1}
     if dup: errs.append('%s：条目标题重复 %s' % (name, sorted(dup)))
     if NEST.search(body): errs.append('%s：<strong>/<em> 嵌套' % name)
+    prose = re.sub(r'(?s)<table.*?</table>', '', body)
+    prose = re.sub(r'(?m)^#{1,5} .*$', '', prose)
+    if LEAK.search(prose): errs.append('%s：正文说明里漏出 Markdown / HTML 语法名' % name)
     stale = re.findall(r'(?<![0-9A-Za-z.\-])(?<!JET )[A-H]-\d{1,2}(?!\d)', re.sub(r'\d+\.\d+\s*[A-H]-\d{1,2}', '', re.sub(r'(?m)^#.*$', '', strip_tags(body))))   # 「x.y A-n」是跨章地址（第 1–3 章），合法   # 4 位数的 B-xxxx 是飞机注册号（SD-32），不算块编号
     if stale: warns.append('%s：正文里还有块编号式引用 %s（全书已改为「x.y 第 N 条」，SD-201）' % (name, sorted(set(stale))[:5]))
     return errs, warns

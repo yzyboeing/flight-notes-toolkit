@@ -146,7 +146,7 @@ for f in CHECKERS:
     p = TOOLS / f
     if p.is_file():
         src_text[f] = p.read_text(encoding='utf-8')
-alltext = '\n'.join(src_text.values())
+alltext = '\n'.join(t for f, t in src_text.items() if f != 'check_rules.py')
 
 # 只能在 sync 或别的脚本里实现的号：写明实现位置
 ELSEWHERE = {'RULES': 'check_rules.py', 'L7': 'check_figs.py', 'S1': 'check_src.py', 'S2': 'check_blocks.py'}   # 12-05：S1 / S2 原只在 check_layout 里以号出现（它调 check_src / check_blocks），改按实现文件登记

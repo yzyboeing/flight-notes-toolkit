@@ -78,9 +78,29 @@ class RuleInvariantProps(unittest.TestCase):
 
     def test_p6_checks_md_rule_ids_unique(self):
         checks_md = ROOT / 'prompt' / 'checks.md'
-        if checks_md.is_file():
-            ids = re.findall(r'(?m)^\| `(K-[A-Z0-9]+)` \|', checks_md.read_text(encoding='utf-8'))
-            self.assertEqual(len(ids), len(set(ids)), f'checks.md 存在重复规则号: {ids}')
+        self.assertTrue(checks_md.is_file(), '缺少 prompt/checks.md')
+        text = checks_md.read_text(encoding='utf-8')
+        sec = text.split('## 检查器规则号（K-）', 1)
+        self.assertEqual(len(sec), 2, 'prompt/checks.md 缺少「## 检查器规则号（K-）」一节')
+        table = sec[1].split('\n## ', 1)[0]
+        ids = []
+        for line in table.splitlines():
+            m = re.match(r'\|\s*(K-[^|]+?)\s*\|', line)
+            if not m or '（' in m.group(1):
+                continue
+            cell = m.group(1).replace('K-', '')
+            for part in re.split(r'[、,]', cell):
+                part = part.strip()
+                r = re.fullmatch(r'([A-Z]+)(\d+)\s*～\s*([A-Z]*)(\d+)', part)
+                if r:
+                    w = len(r.group(2)) if r.group(2).startswith('0') else 0
+                    for n in range(int(r.group(2)), int(r.group(4)) + 1):
+                        ids.append('K-' + r.group(1) + (str(n).zfill(w) if w else str(n)))
+                elif re.fullmatch(r'[A-Z]+\d*', part):
+                    ids.append('K-' + part)
+        self.assertGreater(len(ids), 50, f'checks.md 现行规则号提取数过少（防止正则 0 匹配假通过）：{len(ids)}')
+        dups = sorted({x for x in ids if ids.count(x) > 1})
+        self.assertEqual(dups, [], f'checks.md 现行检查表存在重复规则号: {dups}')
 
 
 if __name__ == '__main__':
