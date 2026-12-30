@@ -22,13 +22,27 @@ info(){ printf '%s·%s %s\n' "$DIM" "$RST" "$*"; }
 warn(){ printf '%s!%s %s\n' "$YEL" "$RST" "$*"; }
 
 SCAN_ONLY=0
-if [ "${1:-}" = "--scan-only" ]; then
-  SCAN_ONLY=1
+ROOT_ARG=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --scan-only) SCAN_ONLY=1 ;;
+    -*)
+      no "未知参数：$1（用法：push_all.sh [--scan-only] [笔记库路径]）"
+      exit 2
+      ;;
+    *)
+      if [ -n "$ROOT_ARG" ]; then
+        no "多余的位置参数：$1（用法：push_all.sh [--scan-only] [笔记库路径]）"
+        exit 2
+      fi
+      ROOT_ARG="$1"
+      ;;
+  esac
   shift
-fi
+done
 
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="${1:-$(git rev-parse --show-toplevel 2>/dev/null)}"
+ROOT="${ROOT_ARG:-$(git rev-parse --show-toplevel 2>/dev/null)}"
 [ -d "${ROOT:-}/notes_src" ] || { no "找不到笔记库（含 notes_src）"; exit 1; }
 ROOT="$(cd "$ROOT" && pwd)"
 PUB="$(cd "$SELF_DIR/.." && pwd)"
@@ -73,7 +87,7 @@ else
     warn "按规则：表不存在时停下报告，不得当作通过。工具链**未推送**。"
     exit 1
   fi
-  info "泄漏扫描（关键词表 ${KW}，$(wc -l < "$KW" | tr -d ' ') 条）"
+  info "泄漏扫描（只扫工作区，关键词表 ${KW}，$(wc -l < "$KW" | tr -d ' ') 条）"
   # 11-16：只扫 git 管理的文件（已跟踪 + 未跟踪但没被忽略，含未提交改动）；被 .gitignore 忽略的 node_modules 等本机依赖永远推不上去，
   # 不扫（mini 上装了 @types/node，路径示例误报）。git grep 读工作区内容，比原来只多排除了被忽略的文件。
   # 12-29：区分 git grep 退出码——0=命中、1=无命中、>=2=扫描出错，绝不用 || true 吞错放行。

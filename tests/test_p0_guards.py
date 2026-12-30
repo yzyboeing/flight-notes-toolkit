@@ -50,12 +50,23 @@ class PushAllScanGuardsTests(unittest.TestCase):
     def _git(self, *args):
         subprocess.run(['git', '-C', str(self.pub), *args], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    def _run_scan(self):
+    def _run_push_all(self, *args):
         env = dict(os.environ, HOME=str(self.fake_home))
         return subprocess.run(
-            ['bash', str(self.pub / 'tools' / 'push_all.sh'), '--scan-only', str(self.notes)],
+            ['bash', str(self.pub / 'tools' / 'push_all.sh'), *args],
             env=env, capture_output=True, text=True, encoding='utf-8', errors='replace',
         )
+
+    def _run_scan(self):
+        return self._run_push_all('--scan-only', str(self.notes))
+
+    def _attach_bare_remote(self, repo_path, name):
+        bare = self.base / f'{name}_origin.git'
+        subprocess.run(['git', 'init', '--bare', '-q', str(bare)], check=True)
+        subprocess.run(['git', '-C', str(repo_path), 'remote', 'add', 'origin', str(bare)], check=True)
+        branch = subprocess.check_output(['git', '-C', str(repo_path), 'branch', '--show-current'], text=True).strip()
+        subprocess.run(['git', '-C', str(repo_path), 'push', '-q', '-u', 'origin', branch], check=True)
+        return bare, branch
 
     def test_clean_repo_passes(self):
         (self.notes / '.leakscan-keywords').write_text('FICTIONAL_PRIVATE_WORD\n', encoding='utf-8')
@@ -81,7 +92,7 @@ class PushAllScanGuardsTests(unittest.TestCase):
         self.assertIn('sample.txt:1', res.stdout)
 
     def test_git_grep_error_is_not_swallowed(self):
-        # 无效正则使 git grep 返回退出码 2（不是「无命中」的 1），必须拦截而不是静默放行
+        # 无效正则使 git grep 返回非 0/1 退出码（本机常见为 128），必须拦截而不是静默放行
         (self.notes / '.leakscan-keywords').write_text('[unclosed-regex\n', encoding='utf-8')
         res = self._run_scan()
         self.assertNotEqual(res.returncode, 0)
@@ -92,6 +103,48 @@ class PushAllScanGuardsTests(unittest.TestCase):
         res = self._run_scan()
         self.assertNotEqual(res.returncode, 0)
         self.assertIn('找不到泄漏扫描关键词表', res.stdout + res.stderr)
+
+    def test_arg_parsing_never_pushes_on_trailing_flag_or_bad_args(self):
+        # 给 notes 和 pub 都建真实本地裸远端并领先 1 条提交，断言尾置/重复 --scan-only、未知选项、多余参数均绝不推送
+        subprocess.run(['git', '-C', str(self.notes), 'init', '-q'], check=True)
+        subprocess.run(['git', '-C', str(self.notes), 'config', 'user.name', 'Test'], check=True)
+        subprocess.run(['git', '-C', str(self.notes), 'config', 'user.email', 'test@example.invalid'], check=True)
+        (self.notes / 'notes_src' / 'a.md').write_text('v1\n', encoding='utf-8')
+        subprocess.run(['git', '-C', str(self.notes), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(self.notes), 'commit', '-qm', 'init'], check=True)
+        notes_bare, notes_br = self._attach_bare_remote(self.notes, 'notes')
+        pub_bare, pub_br = self._attach_bare_remote(self.pub, 'pub')
+
+        notes_before = subprocess.check_output(['git', '-C', str(notes_bare), 'rev-parse', notes_br], text=True).strip()
+        pub_before = subprocess.check_output(['git', '-C', str(pub_bare), 'rev-parse', pub_br], text=True).strip()
+
+        (self.notes / 'notes_src' / 'a.md').write_text('v2\n', encoding='utf-8')
+        subprocess.run(['git', '-C', str(self.notes), 'add', '.'], check=True)
+        subprocess.run(['git', '-C', str(self.notes), 'commit', '-qm', 'ahead'], check=True)
+        (self.pub / 'sample.txt').write_text('clean public text v2\n', encoding='utf-8')
+        self._git('add', '.')
+        self._git('commit', '-qm', 'ahead')
+        (self.notes / '.leakscan-keywords').write_text('FICTIONAL_PRIVATE_WORD\n', encoding='utf-8')
+
+        for args, expect_rc, expect_text in (
+            ([str(self.notes), '--scan-only'], 0, '泄漏扫描无命中'),
+            (['--scan-only', str(self.notes), '--scan-only'], 0, '泄漏扫描无命中'),
+            ([str(self.notes), '--unknown-flag'], 2, '未知参数'),
+            ([str(self.notes), 'extra_pos'], 2, '多余的位置参数'),
+        ):
+            res = self._run_push_all(*args)
+            self.assertEqual(res.returncode, expect_rc, f'args={args}\n{res.stdout}\n{res.stderr}')
+            self.assertIn(expect_text, res.stdout + res.stderr)
+            self.assertEqual(
+                subprocess.check_output(['git', '-C', str(notes_bare), 'rev-parse', notes_br], text=True).strip(),
+                notes_before,
+                f'notes 远端被意外推送：args={args}',
+            )
+            self.assertEqual(
+                subprocess.check_output(['git', '-C', str(pub_bare), 'rev-parse', pub_br], text=True).strip(),
+                pub_before,
+                f'pub 远端被意外推送：args={args}',
+            )
 
 
 class CheckerHardeningTests(unittest.TestCase):
